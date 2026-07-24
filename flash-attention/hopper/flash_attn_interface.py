@@ -744,6 +744,259 @@ class FlashAttnVarlenFunc(torch.autograd.Function):
         return dq, dk, dv, None, None, None, None, None, None, None, None, None, None, None, None, None, None, None, None, None, None, None, None
 
 
+class FlashAttnDualKVVarlenFunc(torch.autograd.Function):
+    """Exact DualKV attention composed from two FA3 attention partitions.
+
+    The context K/V is stored once. Decoded queries attend to it through
+    ``kv_batch_idx`` and attend to their per-response decoded K/V through the
+    ordinary variable-length causal kernel. The two online-softmax results are
+    merged using their log-sum-exp values.
+
+    Backward supplies the merged output and LSE to both FA3 backward calls.
+    This yields the exact full-attention gradient for each partition. The
+    context K/V is exposed as a zero-batch-stride view so the CUDA epilogue can
+    reduce all response contributions into one physical gradient buffer.
+    """
+
+    @staticmethod
+    def forward(
+        ctx,
+        q,
+        k_context,
+        v_context,
+        k_decoded,
+        v_decoded,
+        cu_seqlens_q,
+        cu_seqlens_k_decoded,
+        max_seqlen_q,
+        context_seqlen,
+        max_seqlen_k_decoded,
+        softmax_scale,
+        causal,
+        deterministic=False,
+        sm_margin=0,
+        return_softmax=False,
+    ):
+        if q.ndim != 3 or k_context.ndim != 3 or v_context.ndim != 3:
+            raise ValueError("DualKV FA3 expects packed Q and unbatched context K/V")
+        if k_decoded.ndim != 3 or v_decoded.ndim != 3:
+            raise ValueError("DualKV FA3 expects packed decoded K/V")
+        if context_seqlen != k_context.shape[0] or context_seqlen != v_context.shape[0]:
+            raise ValueError("context_seqlen must match context K/V")
+        if context_seqlen <= 0:
+            raise ValueError("DualKV FA3 requires a non-empty shared context")
+        if k_context.shape != v_context.shape or k_decoded.shape != v_decoded.shape:
+            raise ValueError("DualKV FA3 K and V shapes must match")
+        if q.shape[-1] != k_context.shape[-1] or q.shape[-1] != k_decoded.shape[-1]:
+            raise ValueError("DualKV FA3 Q/K/V head dimensions must match")
+        if k_context.shape[1] != k_decoded.shape[1]:
+            raise ValueError("Context and decoded K/V head counts must match")
+        if q.shape[1] % k_context.shape[1] != 0:
+            raise ValueError("The number of KV heads must divide the number of Q heads")
+        tensors = (q, k_context, v_context, k_decoded, v_decoded)
+        if any(tensor.device != q.device for tensor in tensors[1:]):
+            raise ValueError("DualKV FA3 Q/K/V tensors must be on the same device")
+        if any(tensor.dtype != q.dtype for tensor in tensors[1:]):
+            raise ValueError("DualKV FA3 Q/K/V tensors must have the same dtype")
+        if cu_seqlens_q.dtype != torch.int32 or cu_seqlens_k_decoded.dtype != torch.int32:
+            raise ValueError("DualKV FA3 cu_seqlens tensors must be int32")
+        if cu_seqlens_q.numel() != cu_seqlens_k_decoded.numel():
+            raise ValueError("Q and decoded K/V must describe the same number of sequences")
+        if deterministic:
+            raise NotImplementedError("DualKV FA3 shared-context backward is currently nondeterministic")
+        if softmax_scale is None:
+            softmax_scale = q.shape[-1] ** (-0.5)
+
+        num_sequences = cu_seqlens_q.numel() - 1
+        kv_batch_idx = torch.zeros(num_sequences, dtype=torch.int32, device=q.device)
+        k_context_batched = k_context.unsqueeze(0)
+        v_context_batched = v_context.unsqueeze(0)
+
+        out_context, lse_context, _, _ = _flash_attn_forward(
+            q,
+            k_context_batched,
+            v_context_batched,
+            cu_seqlens_q=cu_seqlens_q,
+            max_seqlen_q=max_seqlen_q,
+            max_seqlen_k=context_seqlen,
+            kv_batch_idx=kv_batch_idx,
+            softmax_scale=softmax_scale,
+            causal=False,
+            sm_margin=sm_margin,
+        )
+        out_decoded, lse_decoded, _, _ = _flash_attn_forward(
+            q,
+            k_decoded,
+            v_decoded,
+            cu_seqlens_q=cu_seqlens_q,
+            cu_seqlens_k=cu_seqlens_k_decoded,
+            max_seqlen_q=max_seqlen_q,
+            max_seqlen_k=max_seqlen_k_decoded,
+            softmax_scale=softmax_scale,
+            causal=causal,
+            sm_margin=sm_margin,
+        )
+
+        softmax_lse = torch.logaddexp(lse_context, lse_decoded)
+        weight_context = torch.exp(lse_context - softmax_lse).transpose(0, 1).unsqueeze(-1)
+        weight_decoded = torch.exp(lse_decoded - softmax_lse).transpose(0, 1).unsqueeze(-1)
+        out = (
+            out_context.float() * weight_context
+            + out_decoded.float() * weight_decoded
+        ).to(out_context.dtype)
+
+        ctx.save_for_backward(
+            q,
+            k_context,
+            v_context,
+            k_decoded,
+            v_decoded,
+            out,
+            softmax_lse,
+            cu_seqlens_q,
+            cu_seqlens_k_decoded,
+        )
+        ctx.max_seqlen_q = max_seqlen_q
+        ctx.context_seqlen = context_seqlen
+        ctx.max_seqlen_k_decoded = max_seqlen_k_decoded
+        ctx.softmax_scale = softmax_scale
+        ctx.causal = causal
+        ctx.sm_margin = sm_margin
+        return (out, softmax_lse) if return_softmax else out
+
+    @staticmethod
+    def backward(ctx, dout, *args):
+        (
+            q,
+            k_context,
+            v_context,
+            k_decoded,
+            v_decoded,
+            out,
+            softmax_lse,
+            cu_seqlens_q,
+            cu_seqlens_k_decoded,
+        ) = ctx.saved_tensors
+        dout = maybe_contiguous(dout)
+        num_sequences = cu_seqlens_q.numel() - 1
+
+        dq_context = torch.empty_like(q)
+        dk_context = torch.empty_like(k_context)
+        dv_context = torch.empty_like(v_context)
+        k_context_batched = k_context.unsqueeze(0).expand(num_sequences, -1, -1, -1)
+        v_context_batched = v_context.unsqueeze(0).expand(num_sequences, -1, -1, -1)
+        dk_context_batched = dk_context.unsqueeze(0).expand(num_sequences, -1, -1, -1)
+        dv_context_batched = dv_context.unsqueeze(0).expand(num_sequences, -1, -1, -1)
+
+        _flash_attn_backward(
+            dout,
+            q,
+            k_context_batched,
+            v_context_batched,
+            out,
+            softmax_lse,
+            cu_seqlens_q=cu_seqlens_q,
+            max_seqlen_q=ctx.max_seqlen_q,
+            max_seqlen_k=ctx.context_seqlen,
+            dq=dq_context,
+            dk=dk_context_batched,
+            dv=dv_context_batched,
+            softmax_scale=ctx.softmax_scale,
+            is_causal=False,
+            deterministic=False,
+            sm_margin=ctx.sm_margin,
+        )
+
+        dq_decoded = torch.empty_like(q)
+        dk_decoded = torch.empty_like(k_decoded)
+        dv_decoded = torch.empty_like(v_decoded)
+        _flash_attn_backward(
+            dout,
+            q,
+            k_decoded,
+            v_decoded,
+            out,
+            softmax_lse,
+            cu_seqlens_q=cu_seqlens_q,
+            cu_seqlens_k=cu_seqlens_k_decoded,
+            max_seqlen_q=ctx.max_seqlen_q,
+            max_seqlen_k=ctx.max_seqlen_k_decoded,
+            dq=dq_decoded,
+            dk=dk_decoded,
+            dv=dv_decoded,
+            softmax_scale=ctx.softmax_scale,
+            is_causal=ctx.causal,
+            deterministic=False,
+            sm_margin=ctx.sm_margin,
+        )
+
+        dq = (dq_context.float() + dq_decoded.float()).to(q.dtype)
+        return (
+            dq,
+            dk_context,
+            dv_context,
+            dk_decoded,
+            dv_decoded,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+
+
+def flash_attn_dualkv_varlen_func(
+    q,
+    k_context,
+    v_context,
+    k_decoded,
+    v_decoded,
+    cu_seqlens_q,
+    cu_seqlens_k_decoded,
+    max_seqlen_q,
+    context_seqlen,
+    max_seqlen_k_decoded,
+    softmax_scale=None,
+    causal=False,
+    deterministic=False,
+    sm_margin=0,
+    return_attn_probs=False,
+):
+    """DualKV training attention on FA3.
+
+    Args:
+        q: Packed decoded queries, ``(total_q, nheads, headdim)``.
+        k_context, v_context: Single-copy prompt K/V,
+            ``(context_seqlen, nheads_k, headdim)``.
+        k_decoded, v_decoded: Packed response K/V.
+        cu_seqlens_q, cu_seqlens_k_decoded: Per-response packed offsets.
+
+    The prompt is never expanded into physical per-response copies.
+    """
+    return FlashAttnDualKVVarlenFunc.apply(
+        q,
+        k_context,
+        v_context,
+        k_decoded,
+        v_decoded,
+        cu_seqlens_q,
+        cu_seqlens_k_decoded,
+        max_seqlen_q,
+        context_seqlen,
+        max_seqlen_k_decoded,
+        softmax_scale,
+        causal,
+        deterministic,
+        sm_margin,
+        return_attn_probs,
+    )
+
+
 def flash_attn_qkvpacked_func(
     qkv,
     softmax_scale=None,

@@ -1346,6 +1346,16 @@ std::tuple<at::Tensor, at::Tensor, at::Tensor, at::Tensor, at::Tensor> mha_bwd(
     int const seqlen_k = !is_varlen_k ? k.size(1) : max_seqlen_k_.value();
     int const total_k = !is_varlen_k ? batch_size * k.size(1) : k.size(0);
     int const num_heads_k = k.size(-2);
+    // A zero batch stride means all logical response sequences read the same
+    // physical prompt K/V. DualKV uses this representation for its context
+    // partition so backward can accumulate into a single prompt gradient.
+    bool const shared_kv = !is_varlen_k && batch_size > 1
+        && k.stride(0) == 0 && v.stride(0) == 0;
+    bool const needs_kv_accum = num_heads_k != num_heads || shared_kv;
+    TORCH_CHECK(!shared_kv || is_varlen_q,
+                "Shared-KV backward currently requires variable-length queries");
+    TORCH_CHECK(!shared_kv || !deterministic,
+                "Deterministic backward is not yet supported for shared K/V");
     TORCH_CHECK(head_size % 8 == 0, "head_size should be a multiple of 8");
     TORCH_CHECK(head_size_v % 8 == 0, "head_size_v should be a multiple of 8");
     int const max_headdim = get_max_headdim();
@@ -1466,6 +1476,12 @@ std::tuple<at::Tensor, at::Tensor, at::Tensor, at::Tensor, at::Tensor> mha_bwd(
     } else {
         dv = torch::empty_like(v);
     }
+    if (shared_kv) {
+        TORCH_CHECK(dk_.has_value() && dv_.has_value(),
+                    "Shared-KV backward requires preallocated dK and dV views");
+        TORCH_CHECK(dk.stride(0) == 0 && dv.stride(0) == 0,
+                    "Shared-KV dK and dV must have zero batch stride");
+    }
 
     // Otherwise the kernel will be launched from cuda:0 device
     // Cast to char to avoid compiler warning about narrowing
@@ -1488,8 +1504,11 @@ std::tuple<at::Tensor, at::Tensor, at::Tensor, at::Tensor, at::Tensor> mha_bwd(
     } else {
         dq_accum = torch::empty({num_heads, total_q_padded_rounded * head_size_rounded}, opts.dtype(at::kFloat));
     }
-    if (num_heads_k != num_heads) {  // MQA / GQA
-        if (!is_varlen) {
+    if (needs_kv_accum) {  // MQA / GQA, or DualKV shared prompt reduction
+        if (shared_kv) {
+            dk_accum = torch::zeros({1, num_heads_k, seqlen_k_rounded * head_size_rounded}, opts.dtype(at::kFloat));
+            dv_accum = torch::zeros({1, num_heads_k, seqlen_k_rounded * head_size_v_rounded}, opts.dtype(at::kFloat));
+        } else if (!is_varlen) {
             dk_accum = torch::zeros({batch_size, num_heads_k, seqlen_k_rounded * head_size_rounded}, opts.dtype(at::kFloat));
             dv_accum = torch::zeros({batch_size, num_heads_k, seqlen_k_rounded * head_size_v_rounded}, opts.dtype(at::kFloat));
         } else {
@@ -1512,8 +1531,8 @@ std::tuple<at::Tensor, at::Tensor, at::Tensor, at::Tensor, at::Tensor> mha_bwd(
                      seqused_q_.has_value() ? seqused_q_.value().data_ptr() : nullptr,
                      seqused_k_.has_value() ? seqused_k_.value().data_ptr() : nullptr,
                      dq_accum.data_ptr(),
-                     num_heads_k != num_heads ? dk_accum.data_ptr() : nullptr,
-                     num_heads_k != num_heads ? dv_accum.data_ptr() : nullptr,
+                     needs_kv_accum ? dk_accum.data_ptr() : nullptr,
+                     needs_kv_accum ? dv_accum.data_ptr() : nullptr,
                      softmax_lse.data_ptr(),
                      softmax_d.data_ptr(),
                      /*p_dropout=*/0.f,
@@ -1525,7 +1544,8 @@ std::tuple<at::Tensor, at::Tensor, at::Tensor, at::Tensor, at::Tensor> mha_bwd(
                      deterministic,
                      sm_margin);
     params.total_q = total_q;
-    params.total_k = total_k;
+    params.total_k = shared_kv ? seqlen_k : total_k;
+    params.b_k = shared_kv ? 1 : batch_size;
     params.softmax_lse_log2_ptr = softmax_lse_log2.data_ptr();
     params.dv = head_size_v;
     params.dv_rounded = head_size_v_rounded;
@@ -1536,7 +1556,7 @@ std::tuple<at::Tensor, at::Tensor, at::Tensor, at::Tensor, at::Tensor> mha_bwd(
     at::Tensor dq_semaphore = torch::empty({(seqlen_q + kBlockM - 1) / kBlockM, batch_size, num_heads}, opts.dtype(torch::kInt32));
     params.dq_semaphore = dq_semaphore.data_ptr<int>();
     at::Tensor dk_semaphore, dv_semaphore;
-    if (num_heads_k != num_heads && params.deterministic) {
+    if (needs_kv_accum && params.deterministic) {
         // TODO: maybe also zero'ed out dk_semaphore and dv_semaphore in the backward preprocess kernel
         dk_semaphore = torch::zeros({(seqlen_k + kBlockN - 1) / kBlockN, batch_size, num_heads_k}, opts.dtype(torch::kInt32));
         dv_semaphore = torch::zeros({(seqlen_k + kBlockN - 1) / kBlockN, batch_size, num_heads_k}, opts.dtype(torch::kInt32));

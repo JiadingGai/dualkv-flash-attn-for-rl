@@ -85,6 +85,35 @@ cd /tmp/flash-attention-3 && git checkout v3.0.0 && cd hopper && pip install -e 
 
 Verify: `python -c "from flash_attn_interface import flash_attn_func; print('FA3 OK')"`
 
+### DualKV + Flash Attention 3 development
+
+The `fa3_devel` branch contains an exact two-part DualKV FA3 training path. Install
+the vendored Hopper package rather than the unmodified upstream FA3 package:
+
+```bash
+cd flash-attention/hopper
+FLASH_ATTENTION_FORCE_BUILD=TRUE pip install -e . --no-build-isolation
+cd ../..
+```
+
+Verify the interface and run the H100 correctness suite:
+
+```bash
+python -c "from flash_attn_interface import flash_attn_dualkv_varlen_func; print('DualKV FA3 OK')"
+pytest -q flash-attention/hopper/test_dualkv.py
+```
+
+The GPU-free mathematical and source-contract checks can be run on any machine:
+
+```bash
+python -m unittest flash-attention/tests/test_dualkv_fa3_static.py -v
+```
+
+The development e2e smoke test is
+`experiments/run_qwen3_8b_longreason_dualkv_fa3.sh`. See
+`docs/FA3_EXTENSION.md` for the algorithm, current support contract, and the
+monolithic-kernel roadmap.
+
 ### (Optional) Prefix Grouper
 
 Only needed to reproduce the Prefix Grouper baseline in Table 2:

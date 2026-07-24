@@ -117,7 +117,7 @@ def _ulysses_flash_attention_forward(
     return attn_output
 
 
-def _make_dualkv_flash_wrapper(original_fn):
+def _make_dualkv_flash_wrapper(original_fn, attention_backend="flash_attention_2"):
     """Wrap flash attention forward to handle DualKV optimal prompt separation.
 
     When dualkv_context is present in kwargs, splits Q/K/V at the prompt boundary
@@ -134,7 +134,10 @@ def _make_dualkv_flash_wrapper(original_fn):
         if dualkv_context is None:
             return original_fn(query_states, key_states, value_states, attention_mask, query_length, *args, **kwargs)
 
-        from flash_attn import flash_attn_dualkv_varlen_func, flash_attn_varlen_func
+        if attention_backend == "flash_attention_3":
+            from flash_attn_interface import flash_attn_dualkv_varlen_func, flash_attn_varlen_func
+        else:
+            from flash_attn import flash_attn_dualkv_varlen_func, flash_attn_varlen_func
 
         sp_size = get_ulysses_sequence_parallel_world_size()
 
@@ -534,7 +537,12 @@ def apply_monkey_patch(
         # Zero overhead when dualkv_context is not present in kwargs.
         _dualkv_wrapper = _make_dualkv_flash_wrapper(
             module._flash_attention_forward if hasattr(module, "_flash_attention_forward")
-            else flash_attention._flash_attention_forward
+            else flash_attention._flash_attention_forward,
+            attention_backend=getattr(
+                getattr(model.config, "text_config", model.config),
+                "_attn_implementation",
+                "flash_attention_2",
+            ),
         )
         if hasattr(module, "_flash_attention_forward"):
             module._flash_attention_forward = _dualkv_wrapper

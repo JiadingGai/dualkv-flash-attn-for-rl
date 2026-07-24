@@ -1,0 +1,286 @@
+"""GPU-free mathematical and source-contract checks for DualKV FA3."""
+
+import ast
+import copy
+import math
+import unittest
+from pathlib import Path
+
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _dot(lhs, rhs):
+    return sum(x * y for x, y in zip(lhs, rhs))
+
+
+def _softmax(scores):
+    maximum = max(scores)
+    unnormalized = [math.exp(score - maximum) for score in scores]
+    denominator = sum(unnormalized)
+    return [value / denominator for value in unnormalized]
+
+
+def _weighted_sum(weights, values):
+    return [
+        sum(weight * value[column] for weight, value in zip(weights, values))
+        for column in range(len(values[0]))
+    ]
+
+
+def _lse(scores):
+    maximum = max(scores)
+    return maximum + math.log(sum(math.exp(score - maximum) for score in scores))
+
+
+def _dense_forward(state):
+    outputs = []
+    for response_idx, queries in enumerate(state["q"]):
+        response_outputs = []
+        for query_idx, query in enumerate(queries):
+            keys = state["k_context"] + state["k_decoded"][response_idx][: query_idx + 1]
+            values = state["v_context"] + state["v_decoded"][response_idx][: query_idx + 1]
+            scores = [_dot(query, key) * state["scale"] for key in keys]
+            response_outputs.append(_weighted_sum(_softmax(scores), values))
+        outputs.append(response_outputs)
+    return outputs
+
+
+def _partitioned_forward(state):
+    outputs = []
+    for response_idx, queries in enumerate(state["q"]):
+        response_outputs = []
+        for query_idx, query in enumerate(queries):
+            decoded_keys = state["k_decoded"][response_idx][: query_idx + 1]
+            decoded_values = state["v_decoded"][response_idx][: query_idx + 1]
+            context_scores = [
+                _dot(query, key) * state["scale"] for key in state["k_context"]
+            ]
+            decoded_scores = [
+                _dot(query, key) * state["scale"] for key in decoded_keys
+            ]
+            lse_context = _lse(context_scores)
+            lse_decoded = _lse(decoded_scores)
+            global_lse = _lse([lse_context, lse_decoded])
+            out_context = _weighted_sum(_softmax(context_scores), state["v_context"])
+            out_decoded = _weighted_sum(_softmax(decoded_scores), decoded_values)
+            weight_context = math.exp(lse_context - global_lse)
+            weight_decoded = math.exp(lse_decoded - global_lse)
+            response_outputs.append(
+                [
+                    weight_context * context_value + weight_decoded * decoded_value
+                    for context_value, decoded_value in zip(out_context, out_decoded)
+                ]
+            )
+        outputs.append(response_outputs)
+    return outputs
+
+
+def _zeros_like(value):
+    if isinstance(value, list):
+        return [_zeros_like(item) for item in value]
+    return 0.0
+
+
+def _partitioned_backward(state, dout):
+    gradients = {
+        name: _zeros_like(state[name])
+        for name in ("q", "k_context", "v_context", "k_decoded", "v_decoded")
+    }
+    outputs = _partitioned_forward(state)
+    for response_idx, queries in enumerate(state["q"]):
+        for query_idx, query in enumerate(queries):
+            visible_decoded = query_idx + 1
+            key_partitions = (
+                state["k_context"],
+                state["k_decoded"][response_idx][:visible_decoded],
+            )
+            value_partitions = (
+                state["v_context"],
+                state["v_decoded"][response_idx][:visible_decoded],
+            )
+            all_scores = [
+                _dot(query, key) * state["scale"]
+                for partition in key_partitions
+                for key in partition
+            ]
+            global_lse = _lse(all_scores)
+            correction = _dot(dout[response_idx][query_idx], outputs[response_idx][query_idx])
+
+            for partition_idx, (keys, values) in enumerate(
+                zip(key_partitions, value_partitions)
+            ):
+                for key_idx, (key, value) in enumerate(zip(keys, values)):
+                    probability = math.exp(
+                        _dot(query, key) * state["scale"] - global_lse
+                    )
+                    dscore = probability * (
+                        _dot(dout[response_idx][query_idx], value) - correction
+                    )
+                    if partition_idx == 0:
+                        dk = gradients["k_context"][key_idx]
+                        dv = gradients["v_context"][key_idx]
+                    else:
+                        dk = gradients["k_decoded"][response_idx][key_idx]
+                        dv = gradients["v_decoded"][response_idx][key_idx]
+                    for dim_idx in range(len(query)):
+                        gradients["q"][response_idx][query_idx][dim_idx] += (
+                            state["scale"] * dscore * key[dim_idx]
+                        )
+                        dk[dim_idx] += state["scale"] * dscore * query[dim_idx]
+                    for value_idx in range(len(value)):
+                        dv[value_idx] += (
+                            probability * dout[response_idx][query_idx][value_idx]
+                        )
+    return gradients
+
+
+def _loss(state, dout):
+    return sum(
+        _dot(output, output_grad)
+        for response_outputs, response_grads in zip(_dense_forward(state), dout)
+        for output, output_grad in zip(response_outputs, response_grads)
+    )
+
+
+def _walk_scalars(value, path=()):
+    if isinstance(value, list):
+        for index, item in enumerate(value):
+            yield from _walk_scalars(item, path + (index,))
+    else:
+        yield path
+
+
+def _get_at_path(value, path):
+    for index in path:
+        value = value[index]
+    return value
+
+
+def _set_at_path(value, path, new_value):
+    for index in path[:-1]:
+        value = value[index]
+    value[path[-1]] = new_value
+
+
+class DualKVFA3MathTest(unittest.TestCase):
+    def setUp(self):
+        self.state = {
+            "q": [
+                [[0.2, -0.1], [0.4, 0.3]],
+                [[-0.3, 0.5]],
+            ],
+            "k_context": [[0.1, 0.6], [-0.5, 0.2]],
+            "v_context": [[0.7, -0.2], [0.1, 0.9]],
+            "k_decoded": [
+                [[0.3, -0.4], [0.8, 0.2]],
+                [[-0.2, -0.7]],
+            ],
+            "v_decoded": [
+                [[0.5, 0.4], [-0.6, 0.3]],
+                [[0.2, -0.8]],
+            ],
+            "scale": 1.0 / math.sqrt(2.0),
+        }
+        self.dout = [
+            [[0.3, -0.7], [0.2, 0.4]],
+            [[-0.5, 0.6]],
+        ]
+
+    def test_partitioned_forward_equals_dense_attention(self):
+        dense = _dense_forward(self.state)
+        partitioned = _partitioned_forward(self.state)
+        for dense_responses, partitioned_responses in zip(dense, partitioned):
+            for dense_output, partitioned_output in zip(
+                dense_responses, partitioned_responses
+            ):
+                for dense_value, partitioned_value in zip(
+                    dense_output, partitioned_output
+                ):
+                    self.assertAlmostEqual(dense_value, partitioned_value, places=12)
+
+    def test_global_lse_partition_backward_matches_finite_difference(self):
+        analytical = _partitioned_backward(self.state, self.dout)
+        epsilon = 1e-6
+        for tensor_name in analytical:
+            for path in _walk_scalars(self.state[tensor_name]):
+                plus = copy.deepcopy(self.state)
+                minus = copy.deepcopy(self.state)
+                original = _get_at_path(self.state[tensor_name], path)
+                _set_at_path(plus[tensor_name], path, original + epsilon)
+                _set_at_path(minus[tensor_name], path, original - epsilon)
+                numerical = (_loss(plus, self.dout) - _loss(minus, self.dout)) / (
+                    2.0 * epsilon
+                )
+                self.assertAlmostEqual(
+                    _get_at_path(analytical[tensor_name], path),
+                    numerical,
+                    places=6,
+                    msg=f"{tensor_name}{path}",
+                )
+
+
+class DualKVFA3SourceContractTest(unittest.TestCase):
+    def test_python_sources_parse(self):
+        for relative_path in (
+            "flash-attention/hopper/flash_attn_interface.py",
+            "verl/verl/models/transformers/monkey_patch.py",
+            "flash-attention/hopper/test_dualkv.py",
+        ):
+            source = (REPO_ROOT / relative_path).read_text()
+            ast.parse(source, filename=relative_path)
+
+    def test_torch_29_and_legacy_apis_share_the_same_contract(self):
+        legacy = (REPO_ROOT / "flash-attention/hopper/flash_api.cpp").read_text()
+        stable = (
+            REPO_ROOT / "flash-attention/hopper/flash_api_stable.cpp"
+        ).read_text()
+        required_fragments = (
+            "bool const shared_kv",
+            "bool const needs_kv_accum",
+            "params.total_k = shared_kv ? seqlen_k : total_k;",
+            "params.b_k = shared_kv ? 1 : batch_size;",
+            "Shared-KV dK and dV must have zero batch stride",
+        )
+        for fragment in required_fragments:
+            self.assertIn(fragment, legacy)
+            self.assertIn(fragment, stable)
+
+    def test_shared_gradient_epilogue_uses_zero_batch_stride(self):
+        launch = (
+            REPO_ROOT / "flash-attention/hopper/flash_bwd_launch_template.h"
+        ).read_text()
+        self.assertIn("params.b_k == 1 && params.b > 1", launch)
+        self.assertIn("params.h != params.h_k || params.b_k != params.b", launch)
+        self.assertIn("batch_k_postprocess = shared_kv ? 1 : batch_k", launch)
+        self.assertGreaterEqual(launch.count("!is_varlen_k && !shared_kv"), 4)
+
+    def test_forward_maps_all_responses_to_one_context_batch(self):
+        interface = (
+            REPO_ROOT / "flash-attention/hopper/flash_attn_interface.py"
+        ).read_text()
+        mainloop = (
+            REPO_ROOT
+            / "flash-attention/hopper/mainloop_fwd_sm90_tma_gmma_ws.hpp"
+        ).read_text()
+        self.assertIn("kv_batch_idx = torch.zeros(num_sequences", interface)
+        self.assertIn("kv_batch_idx=kv_batch_idx", interface)
+        self.assertIn("causal=False", interface)
+        self.assertIn(
+            "params.kv_batch_idx == nullptr ? bidb : params.kv_batch_idx[bidb]",
+            mainloop,
+        )
+
+    def test_verl_dispatches_dualkv_to_the_selected_backend(self):
+        monkey_patch = (
+            REPO_ROOT / "verl/verl/models/transformers/monkey_patch.py"
+        ).read_text()
+        self.assertIn('attention_backend == "flash_attention_3"', monkey_patch)
+        self.assertIn(
+            "from flash_attn_interface import flash_attn_dualkv_varlen_func",
+            monkey_patch,
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

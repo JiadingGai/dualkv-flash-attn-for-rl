@@ -45,6 +45,10 @@ void run_flash_bwd(Flash_bwd_params &params, cudaStream_t stream) {
     int seqlen_k_rounded = !is_varlen_k ? params.seqlen_k_rounded : total_k_padded_rounded;
     int batch_q = !is_varlen_q ? params.b : 1;
     int batch_k = !is_varlen_k ? params.b : 1;
+    // DualKV represents the shared prompt K/V as a zero-batch-stride tensor.
+    // Keep the logical batch extent for TMA bounds, but reduce every batch's
+    // dK/dV contribution into the same physical FP32 accumulation buffer.
+    bool const shared_kv = !is_varlen_k && params.b_k == 1 && params.b > 1;
 
     using TileShape_MK = cute::Shape<Int<kBlockM>, Int<kHeadDim>>;
     using PreprocessKernel = flash::FlashAttnBwdPreprocess<TileShape_MK, Element, ElementAccum, ArchTag, /*Clear_dQaccum=*/true, Varlen>;
@@ -147,7 +151,10 @@ void run_flash_bwd(Flash_bwd_params &params, cudaStream_t stream) {
             if constexpr (!GQA) {
                 return typename CollectiveEpilogue::StridedKV {params.dk_row_stride, _1{}, params.dk_head_stride, !is_varlen_k ? params.dk_batch_stride : 0};  // stride_dK
             } else {
-                return typename CollectiveEpilogue::StridedKV {_1{}, params.d_rounded * seqlen_k_rounded, !is_varlen_k ? params.h_k * params.d_rounded * params.seqlen_k_rounded : 0};  // stride_dKaccum
+                return typename CollectiveEpilogue::StridedKV {
+                    _1{}, params.d_rounded * seqlen_k_rounded,
+                    !is_varlen_k && !shared_kv ? params.h_k * params.d_rounded * params.seqlen_k_rounded : 0
+                };  // stride_dKaccum
             }
         }(),
         static_cast<typename CollectiveEpilogue::Element*>(!GQA ? params.dv_ptr : params.dv_accum_ptr),
@@ -162,7 +169,10 @@ void run_flash_bwd(Flash_bwd_params &params, cudaStream_t stream) {
             if constexpr (!GQA) {
                 return typename CollectiveEpilogue::StridedKV {params.dv_row_stride, _1{}, params.dv_head_stride, !is_varlen_k ? params.dv_batch_stride : 0};  // stride_dV
             } else {
-                return typename CollectiveEpilogue::StridedKV {_1{}, params.dv_rounded * seqlen_k_rounded, !is_varlen_k ? params.h_k * params.dv_rounded * params.seqlen_k_rounded : 0};  // stride_dVaccum
+                return typename CollectiveEpilogue::StridedKV {
+                    _1{}, params.dv_rounded * seqlen_k_rounded,
+                    !is_varlen_k && !shared_kv ? params.h_k * params.dv_rounded * params.seqlen_k_rounded : 0
+                };  // stride_dVaccum
             }
         }(),
         params.b,
@@ -248,6 +258,7 @@ void run_flash_bwd(Flash_bwd_params &params, cudaStream_t stream) {
     CHECK_CUTLASS(cutlass::kernel_launch<PostprocessKernel>(grid_m_postprocess, PostprocessKernel::MaxThreadsPerBlock, smem_size_postprocess, stream, postprocess_params, false /*launch_with_pdl*/));
 
     if constexpr (GQA) {
+        int const batch_k_postprocess = shared_kv ? 1 : batch_k;
         using TileShape_NK = cute::Shape<Int<kBlockN>, Int<kHeadDim>>;
         using PostprocessKerneldKV = flash::FlashAttnBwdPostprocessConvertdQ<TileShape_NK, Element, ElementAccum, ArchTag,
             AttnKernel::CollectiveEpilogue::NumEpilogueThreads,
@@ -256,10 +267,11 @@ void run_flash_bwd(Flash_bwd_params &params, cudaStream_t stream) {
             >;
         typename PostprocessKerneldKV::Arguments postprocess_dK_args {
             static_cast<ElementAccum const*>(params.dk_accum_ptr),
-            {seqlen_k_rounded * params.d_rounded, params.h_k, batch_k},  // shape_dKaccum
-            {_1{}, seqlen_k_rounded * params.d_rounded, !is_varlen_k ? params.d_rounded * params.seqlen_k_rounded * params.h_k : 0},  // stride_dKaccum
+            {seqlen_k_rounded * params.d_rounded, params.h_k, batch_k_postprocess},  // shape_dKaccum
+            {_1{}, seqlen_k_rounded * params.d_rounded,
+             !is_varlen_k && !shared_kv ? params.d_rounded * params.seqlen_k_rounded * params.h_k : 0},  // stride_dKaccum
             static_cast<Element*>(params.dk_ptr),
-            {seqlen_k, params.d, params.h_k, batch_k},  // shape_dK
+            {seqlen_k, params.d, params.h_k, batch_k_postprocess},  // shape_dK
             {params.dk_row_stride, _1{}, params.dk_head_stride, params.dk_batch_stride},  // stride_dK
             1.f,
             params.cu_seqlens_k,
@@ -268,10 +280,11 @@ void run_flash_bwd(Flash_bwd_params &params, cudaStream_t stream) {
         typename PostprocessKerneldKV::Params postprocess_dK_params = PostprocessKerneldKV::to_underlying_arguments(postprocess_dK_args);
         typename PostprocessKerneldKV::Arguments postprocess_dV_args {
             static_cast<ElementAccum const*>(params.dv_accum_ptr),
-            {seqlen_k_rounded * params.dv_rounded, params.h_k, batch_k},  // shape_dVaccum
-            {_1{}, seqlen_k_rounded * params.dv_rounded, !is_varlen_k ? params.dv_rounded * params.seqlen_k_rounded * params.h_k : 0},  // stride_dVaccum
+            {seqlen_k_rounded * params.dv_rounded, params.h_k, batch_k_postprocess},  // shape_dVaccum
+            {_1{}, seqlen_k_rounded * params.dv_rounded,
+             !is_varlen_k && !shared_kv ? params.dv_rounded * params.seqlen_k_rounded * params.h_k : 0},  // stride_dVaccum
             static_cast<Element*>(params.dv_ptr),
-            {seqlen_k, params.dv, params.h_k, batch_k},  // shape_dV
+            {seqlen_k, params.dv, params.h_k, batch_k_postprocess},  // shape_dV
             {params.dv_row_stride, _1{}, params.dv_head_stride, params.dv_batch_stride},  // stride_dV
             1.f,
             params.cu_seqlens_k,
@@ -279,7 +292,7 @@ void run_flash_bwd(Flash_bwd_params &params, cudaStream_t stream) {
         };
         typename PostprocessKerneldKV::Params postprocess_dV_params = PostprocessKerneldKV::to_underlying_arguments(postprocess_dV_args);
         int num_n_block_postprocess = cute::ceil_div(params.seqlen_k, get<0>(TileShape_NK{}));
-        dim3 grid_n_postprocess(num_n_block_postprocess, params.h_k, params.b);
+        dim3 grid_n_postprocess(num_n_block_postprocess, params.h_k, batch_k_postprocess);
         int smem_size_postprocess = PostprocessKerneldKV::SharedStorageSize;
         if (smem_size_postprocess >= 48 * 1024) {
             CHECK_CUDA(cudaFuncSetAttribute(cutlass::device_kernel<PostprocessKerneldKV>, cudaFuncAttributeMaxDynamicSharedMemorySize, smem_size_postprocess));
@@ -297,7 +310,7 @@ template<int Arch, typename T, int kBlockM, int kBlockN, int kHeadDim, bool Is_c
          bool V_in_regs=false>
 void run_mha_bwd_dispatch(Flash_bwd_params &params, cudaStream_t stream) {
     VARLEN_SWITCH(params.cu_seqlens_q != nullptr || params.cu_seqlens_k != nullptr, Varlen, [&] {
-        BOOL_SWITCH(params.h != params.h_k, GQA, [&] {
+        BOOL_SWITCH(params.h != params.h_k || params.b_k != params.b, GQA, [&] {
             BOOL_SWITCH(params.deterministic, Deterministic_, [&] {
                 static constexpr bool Deterministic = Deterministic_ && kHeadDim < 256;
                 // run_flash_bwd<kHeadDim, kBlockM, kBlockN, T, Is_causal, Is_local, Has_softcap, Varlen, false, GQA, Stages_dO, Stages_dS_or_QSm80, SdP_swapAB, dKV_swapAB, dQ_swapAB, NumMmaWarpGroups, AtomLayoutMSdP, AtomLayoutNdKV, AtomLayoutMdQ>(params, stream);
