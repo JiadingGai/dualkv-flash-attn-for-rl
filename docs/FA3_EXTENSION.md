@@ -10,6 +10,8 @@ SM90 build and H100 execution before performance or numerical claims are made.
 Current support:
 
 - packed variable-length decoded queries and decoded K/V;
+- both repository query layouts: Table 1 prompt-once
+  `[P + R0, R1, ...]` and Table 2 / production Split-Q `[R0, R1, ...]`;
 - a single dense shared prompt K/V per prompt group;
 - causal decoded attention;
 - BF16 or FP16 through FA3's existing type dispatch;
@@ -105,10 +107,13 @@ pytest -q flash-attention/hopper/test_dualkv.py
 download an upstream cached wheel whose CUDA extension does not contain the
 shared-KV backward changes.
 
-The test covers output and all five input gradients against dense PyTorch at
-prompt lengths 37, 127, and 129, including the 128-token K-tile boundary.
-Before e2e benchmarking, extend the matrix to response lengths around the same
-boundary and repeatedly run backward to exercise nondeterministic accumulation.
+The test has named reduced-size versions of the correctness gates used by
+`experiments/reproduce_table1.py` and `experiments/reproduce_table2.py`. It
+preserves Qwen3-8B's `(H=32, H_k=8, d=128)` topology and each table's packed-Q
+layout while keeping sequence lengths small enough for a dense FP32 oracle. It
+checks output, LSE, and all five input gradients in FP16. The remaining matrix
+covers BF16, MHA/GQA, variable response lengths, prompt and response lengths
+around the 128-token tile boundary, and repeated shared-context backward.
 
 ## Monolithic performance path
 

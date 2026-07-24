@@ -219,6 +219,17 @@ class DualKVFA3MathTest(unittest.TestCase):
                     msg=f"{tensor_name}{path}",
                 )
 
+    def test_table1_prompt_once_offsets_reduce_to_split_q_offsets(self):
+        prompt_len = 127
+        response_lens = [129, 17, 33]
+        cu_q = [0, prompt_len + response_lens[0]]
+        cu_k_decoded = [0, response_lens[0]]
+        for response_len in response_lens[1:]:
+            cu_q.append(cu_q[-1] + response_len)
+            cu_k_decoded.append(cu_k_decoded[-1] + response_len)
+        cu_q_decoded = [cu_q[0], *(offset - prompt_len for offset in cu_q[1:])]
+        self.assertEqual(cu_q_decoded, cu_k_decoded)
+
 
 class DualKVFA3SourceContractTest(unittest.TestCase):
     def test_python_sources_parse(self):
@@ -250,10 +261,14 @@ class DualKVFA3SourceContractTest(unittest.TestCase):
         launch = (
             REPO_ROOT / "flash-attention/hopper/flash_bwd_launch_template.h"
         ).read_text()
+        epilogue = (
+            REPO_ROOT / "flash-attention/hopper/epilogue_bwd.hpp"
+        ).read_text()
         self.assertIn("params.b_k == 1 && params.b > 1", launch)
         self.assertIn("params.h != params.h_k || params.b_k != params.b", launch)
         self.assertIn("batch_k_postprocess = shared_kv ? 1 : batch_k", launch)
         self.assertGreaterEqual(launch.count("!is_varlen_k && !shared_kv"), 4)
+        self.assertIn("SM90_BULK_REDUCE_ADD::copy", epilogue)
 
     def test_forward_maps_all_responses_to_one_context_batch(self):
         interface = (
@@ -269,6 +284,46 @@ class DualKVFA3SourceContractTest(unittest.TestCase):
         self.assertIn(
             "params.kv_batch_idx == nullptr ? bidb : params.kv_batch_idx[bidb]",
             mainloop,
+        )
+
+    def test_public_api_supports_both_table_query_layouts(self):
+        interface = (
+            REPO_ROOT / "flash-attention/hopper/flash_attn_interface.py"
+        ).read_text()
+        self.assertIn(
+            "leading_prompt_q = q.shape[0] - k_decoded.shape[0]", interface
+        )
+        self.assertIn("if leading_prompt_q == 0:", interface)
+        self.assertIn(
+            "cu_seqlens_q_decoded[1:] -= context_seqlen", interface
+        )
+        self.assertIn("context_result = FlashAttnVarlenFunc.apply(", interface)
+
+    def test_h100_suite_mirrors_table_contracts_and_qwen_topology(self):
+        tests = (
+            REPO_ROOT / "flash-attention/hopper/test_dualkv.py"
+        ).read_text()
+        self.assertIn(
+            "test_table1_prompt_once_kernel_contract_qwen3_fp16", tests
+        )
+        self.assertIn(
+            "test_table2_split_q_kernel_contract_qwen3_fp16", tests
+        )
+        self.assertGreaterEqual(tests.count("num_heads=32"), 2)
+        self.assertGreaterEqual(tests.count("num_kv_heads=8"), 2)
+        for boundary in ("127", "128", "129"):
+            self.assertIn(boundary, tests)
+
+    def test_reproduction_scripts_use_the_two_supported_query_layouts(self):
+        table1 = (REPO_ROOT / "experiments/reproduce_table1.py").read_text()
+        table2 = (REPO_ROOT / "experiments/reproduce_table2.py").read_text()
+        self.assertIn("total_q = P + N * R", table1)
+        self.assertIn("cu_q[1] = P + R", table1)
+        self.assertIn("q_dec, k_dec, v_dec = q[P:], k[P:], v[P:]", table2)
+        self.assertIn(
+            "q_dec, k_ctx, v_ctx, k_dec, v_dec,\n"
+            "            cu_seqlens_dec, cu_seqlens_dec,",
+            table2,
         )
 
     def test_verl_dispatches_dualkv_to_the_selected_backend(self):

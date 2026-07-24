@@ -970,23 +970,92 @@ def flash_attn_dualkv_varlen_func(
     """DualKV training attention on FA3.
 
     Args:
-        q: Packed decoded queries, ``(total_q, nheads, headdim)``.
+        q: Packed queries, ``(total_q, nheads, headdim)``. Two layouts are
+            supported:
+
+            * Split-Q / production: ``[R_0, R_1, ..., R_{N-1}]``.
+            * Table 1 / prompt-once: ``[P + R_0, R_1, ..., R_{N-1}]``.
+
+            In the prompt-once layout, the first ``P`` rows are the prompt
+            queries. They are evaluated once with ordinary causal FA3; the
+            remaining rows use the exact two-part DualKV path.
         k_context, v_context: Single-copy prompt K/V,
             ``(context_seqlen, nheads_k, headdim)``.
         k_decoded, v_decoded: Packed response K/V.
-        cu_seqlens_q, cu_seqlens_k_decoded: Per-response packed offsets.
+        cu_seqlens_q, cu_seqlens_k_decoded: Packed offsets for Q and decoded
+            K/V respectively.
 
     The prompt is never expanded into physical per-response copies.
     """
-    return FlashAttnDualKVVarlenFunc.apply(
-        q,
+    leading_prompt_q = q.shape[0] - k_decoded.shape[0]
+    if leading_prompt_q not in (0, context_seqlen):
+        raise ValueError(
+            "DualKV FA3 expects either response-only Q or one leading copy of "
+            "the prompt Q"
+        )
+
+    if leading_prompt_q == 0:
+        return FlashAttnDualKVVarlenFunc.apply(
+            q,
+            k_context,
+            v_context,
+            k_decoded,
+            v_decoded,
+            cu_seqlens_q,
+            cu_seqlens_k_decoded,
+            max_seqlen_q,
+            context_seqlen,
+            max_seqlen_k_decoded,
+            softmax_scale,
+            causal,
+            deterministic,
+            sm_margin,
+            return_attn_probs,
+        )
+
+    # Table 1 stores the prompt queries once at the start of the first logical
+    # sequence. Evaluate those queries with ordinary FA3, then convert the Q
+    # offsets to the response-only Split-Q layout used by the DualKV core.
+    q_context, q_decoded = q[:context_seqlen], q[context_seqlen:]
+    cu_context = torch.tensor(
+        [0, context_seqlen], dtype=torch.int32, device=q.device
+    )
+    context_result = FlashAttnVarlenFunc.apply(
+        q_context,
+        k_context,
+        v_context,
+        cu_context,
+        cu_context,
+        None,
+        None,
+        context_seqlen,
+        context_seqlen,
+        softmax_scale,
+        causal,
+        None,
+        None,
+        None,
+        None,
+        (-1, -1),
+        0,
+        0.0,
+        1,
+        None,
+        deterministic,
+        sm_margin,
+        return_attn_probs,
+    )
+    cu_seqlens_q_decoded = cu_seqlens_q.clone()
+    cu_seqlens_q_decoded[1:] -= context_seqlen
+    decoded_result = FlashAttnDualKVVarlenFunc.apply(
+        q_decoded,
         k_context,
         v_context,
         k_decoded,
         v_decoded,
-        cu_seqlens_q,
+        cu_seqlens_q_decoded,
         cu_seqlens_k_decoded,
-        max_seqlen_q,
+        max_seqlen_k_decoded,
         context_seqlen,
         max_seqlen_k_decoded,
         softmax_scale,
@@ -995,6 +1064,14 @@ def flash_attn_dualkv_varlen_func(
         sm_margin,
         return_attn_probs,
     )
+    if return_attn_probs:
+        out_context, lse_context = context_result
+        out_decoded, lse_decoded = decoded_result
+        return (
+            torch.cat((out_context, out_decoded), dim=0),
+            torch.cat((lse_context, lse_decoded), dim=1),
+        )
+    return torch.cat((context_result, decoded_result), dim=0)
 
 
 def flash_attn_qkvpacked_func(

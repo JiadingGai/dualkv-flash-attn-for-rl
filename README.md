@@ -103,6 +103,11 @@ python -c "from flash_attn_interface import flash_attn_dualkv_varlen_func; print
 pytest -q flash-attention/hopper/test_dualkv.py
 ```
 
+The H100 suite includes reduced-size kernel contracts for the Table 1
+prompt-once layout and the Table 2 production Split-Q layout, preserving the
+Qwen3-8B `(H=32, H_k=8, d=128)` topology and checking forward, LSE, and all
+five input gradients.
+
 The GPU-free mathematical and source-contract checks can be run on any machine:
 
 ```bash
