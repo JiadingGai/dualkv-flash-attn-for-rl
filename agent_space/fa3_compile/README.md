@@ -38,11 +38,16 @@ artifact.
 
 Results and logs are written under `agent_space/fa3_compile/results/`.
 
-The Lima state defaults to `/tmp/dualkv-fa3-lima`. Override the Lima binary
-or state location with:
+## Isolation from HopperAsm
 
-```bash
-LIMACTL_BIN=/path/to/limactl \
-DUALKV_FA3_LIMA_HOME=/path/to/lima-state \
-agent_space/fa3_compile/setup-lima-fa3
-```
+This environment does not reuse HopperAsm's Lima executable, state, VM, disk,
+or Docker daemon. It owns:
+
+- Lima executable: `agent_space/fa3_compile/lima/bin/limactl`;
+- Lima state: `/tmp/dualkv-fa3-lima`;
+- VM: `dualkv-fa3-build`;
+- VM-local Docker daemon and image store.
+
+The setup script downloads its pinned Lima 2.1.3 executable into the ignored
+`agent_space/fa3_compile/lima/` directory. Neither the executable nor the
+state path can be redirected to HopperAsm through environment variables.

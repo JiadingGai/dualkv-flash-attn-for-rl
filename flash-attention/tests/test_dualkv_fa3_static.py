@@ -340,6 +340,22 @@ class DualKVFA3SourceContractTest(unittest.TestCase):
         self.assertIn("DISABLE_BF16", setup)
         self.assertIn("arch=compute_80", compile_script)
 
+    def test_fa3_vm_does_not_reuse_external_lima_state_or_binary(self):
+        setup_script = (
+            REPO_ROOT / "agent_space/fa3_compile/setup-lima-fa3"
+        ).read_text()
+        wrapper = (
+            REPO_ROOT / "agent_space/fa3_compile/limactl-local"
+        ).read_text()
+        for source in (setup_script, wrapper):
+            self.assertIn('export LIMA_HOME="/tmp/dualkv-fa3-lima"', source)
+            self.assertIn('LIMACTL="$LAB_DIR/lima/bin/limactl"', source)
+            self.assertNotIn("LIMACTL_BIN", source)
+            self.assertNotIn("DUALKV_FA3_LIMA_HOME", source)
+            self.assertNotIn("command -v limactl", source)
+            self.assertNotIn("hopperasm", source.lower())
+        self.assertIn('VM_NAME="dualkv-fa3-build"', setup_script)
+
     def test_reproduction_scripts_use_the_two_supported_query_layouts(self):
         table1 = (REPO_ROOT / "experiments/reproduce_table1.py").read_text()
         table2 = (REPO_ROOT / "experiments/reproduce_table2.py").read_text()
