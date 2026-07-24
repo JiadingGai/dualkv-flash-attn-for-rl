@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+LAB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$LAB_DIR/../.." && pwd)"
+VM_NAME="dualkv-fa3-build"
+IMAGE_NAME="dualkv-fa3-compile:cu128-torch29"
+BUILD_ID="$(git -C "$REPO_ROOT" rev-parse --short=12 HEAD)-$(date -u +%Y%m%dT%H%M%SZ)"
+SOURCE_DIFF_SHA256="$(git -C "$REPO_ROOT" diff --no-ext-diff | shasum -a 256 | awk '{print $1}')"
+RESULT_DIR="$LAB_DIR/results/$BUILD_ID"
+
+mkdir -p "$RESULT_DIR"
+
+if ! "$LAB_DIR/limactl-local" list --format '{{.Name}}' | grep -qx "$VM_NAME"; then
+    echo "$VM_NAME does not exist; run $LAB_DIR/setup-lima-fa3 first." >&2
+    exit 2
+fi
+
+if [[ "$("$LAB_DIR/limactl-local" list "$VM_NAME" --format '{{.Status}}')" != "Running" ]]; then
+    "$LAB_DIR/limactl-local" start "$VM_NAME"
+fi
+
+{
+    "$LAB_DIR/limactl-local" shell "$VM_NAME" -- \
+        docker build \
+            --platform linux/arm64 \
+            --tag "$IMAGE_NAME" \
+            "$LAB_DIR"
+
+    "$LAB_DIR/limactl-local" shell "$VM_NAME" -- bash -lc "
+        set -euo pipefail
+        docker run --rm \
+            --platform linux/arm64 \
+            --user \$(id -u):\$(id -g) \
+            --volume '$REPO_ROOT:/workspace:ro' \
+            --volume '$LAB_DIR/results:/results' \
+            --env DUALKV_REPO_COMMIT='$(git -C "$REPO_ROOT" rev-parse HEAD)' \
+            --env DUALKV_SOURCE_DIFF_SHA256='$SOURCE_DIFF_SHA256' \
+            '$IMAGE_NAME' \
+            bash /workspace/agent_space/fa3_compile/compile-section41-in-container \
+                /workspace \
+                '/results/$BUILD_ID'
+    "
+} 2>&1 | tee "$RESULT_DIR/driver.log"
+
+echo "Compile result: $RESULT_DIR"

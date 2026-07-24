@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_ROOT="${1:-/workspace}"
+RESULT_ROOT="${2:-/results}"
+CUTLASS_COMMIT="7127592069c2fe01b041e174ba4345ef9b279671"
+SOURCE_ROOT="$(mktemp -d /tmp/dualkv-fa3-section41.XXXXXX)"
+
+cleanup() {
+    rm -rf -- "$SOURCE_ROOT"
+}
+trap cleanup EXIT
+
+mkdir -p "$RESULT_ROOT"
+cp -a "$REPO_ROOT/flash-attention" "$SOURCE_ROOT/flash-attention"
+
+CUTLASS_DIR="$SOURCE_ROOT/flash-attention/csrc/cutlass"
+mkdir -p "$CUTLASS_DIR"
+git -C "$CUTLASS_DIR" init
+git -C "$CUTLASS_DIR" remote add origin https://github.com/NVIDIA/cutlass.git
+git -C "$CUTLASS_DIR" fetch --depth=1 origin "$CUTLASS_COMMIT"
+git -C "$CUTLASS_DIR" checkout --detach FETCH_HEAD
+test "$(git -C "$CUTLASS_DIR" rev-parse HEAD)" = "$CUTLASS_COMMIT"
+test -f "$CUTLASS_DIR/include/cutlass/cutlass.h"
+
+cd "$SOURCE_ROOT/flash-attention/hopper"
+
+export CUDA_HOME=/usr/local/cuda
+export MAX_JOBS=1
+export NVCC_THREADS=1
+export FLASH_ATTENTION_FORCE_BUILD=TRUE
+export FLASH_ATTENTION_DISABLE_SM80=TRUE
+export FLASH_ATTENTION_DISABLE_SPLIT=TRUE
+export FLASH_ATTENTION_DISABLE_PAGEDKV=TRUE
+export FLASH_ATTENTION_DISABLE_APPENDKV=TRUE
+export FLASH_ATTENTION_DISABLE_LOCAL=TRUE
+export FLASH_ATTENTION_DISABLE_SOFTCAP=TRUE
+export FLASH_ATTENTION_DISABLE_BF16=TRUE
+export FLASH_ATTENTION_DISABLE_FP8=TRUE
+export FLASH_ATTENTION_DISABLE_HDIM64=TRUE
+export FLASH_ATTENTION_DISABLE_HDIM96=TRUE
+export FLASH_ATTENTION_DISABLE_HDIM192=TRUE
+export FLASH_ATTENTION_DISABLE_HDIM256=TRUE
+export FLASH_ATTENTION_DISABLE_HDIMDIFF64=TRUE
+export FLASH_ATTENTION_DISABLE_HDIMDIFF192=TRUE
+
+{
+    echo "repo_commit=${DUALKV_REPO_COMMIT:-unknown}"
+    echo "source_diff_sha256=${DUALKV_SOURCE_DIFF_SHA256:-unknown}"
+    echo "cutlass_commit=$CUTLASS_COMMIT"
+    echo "architecture=$(uname -m)"
+    echo "nvcc=$(nvcc --version | tail -1)"
+    echo "gcc=$(gcc --version | head -1)"
+    echo "python=$(python --version 2>&1)"
+    echo "torch=$(python -c 'import torch; print(torch.__version__)')"
+    echo "torch_cuda=$(python -c 'import torch; print(torch.version.cuda)')"
+    echo "cuda_available=$(python -c 'import torch; print(torch.cuda.is_available())')"
+} | tee "$RESULT_ROOT/manifest.txt"
+
+python setup.py build_ext 2>&1 | tee "$RESULT_ROOT/build.log"
+
+NINJA_FILE="$(find build -name build.ninja -print -quit)"
+test -n "$NINJA_FILE"
+
+ACTUAL_INSTANTIATIONS="$(
+    grep -oE '/[^ ]*/instantiations/[^ ]+\.(cu|cpp)' "$NINJA_FILE" \
+        | sed 's#^.*/instantiations/##' \
+        | sort -u
+)"
+EXPECTED_INSTANTIATIONS="$(
+    printf '%s\n' \
+        flash_bwd_hdim128_fp16_sm90.cu \
+        flash_fwd_hdim128_fp16_packgqa_sm90.cu \
+        flash_fwd_hdim128_fp16_sm90.cu
+)"
+
+if [[ "$ACTUAL_INSTANTIATIONS" != "$EXPECTED_INSTANTIATIONS" ]]; then
+    echo "Unexpected FA3 instantiation set:" >&2
+    echo "$ACTUAL_INSTANTIATIONS" >&2
+    exit 1
+fi
+
+grep -q 'flash_api_stable.cpp' "$NINJA_FILE"
+grep -q 'flash_prepare_scheduler.cu' "$NINJA_FILE"
+if grep -qE 'bf16|hdim(64|96|192|256)|_sm80\.cu' "$NINJA_FILE"; then
+    echo "The minimal build unexpectedly includes an excluded instantiation." >&2
+    exit 1
+fi
+if grep -q 'arch=compute_80' "$NINJA_FILE"; then
+    echo "The minimal build unexpectedly contains an SM80 device compilation pass." >&2
+    exit 1
+fi
+
+EXTENSION="$(find build -path '*/flash_attn_3/_C*.so' -print -quit)"
+test -n "$EXTENSION"
+EXTENSION_LIB="$(dirname "$(dirname "$EXTENSION")")"
+
+PYTHONPATH="$EXTENSION_LIB:$PWD${PYTHONPATH:+:$PYTHONPATH}" python -c '
+import torch
+import flash_attn_3._C
+from flash_attn_interface import flash_attn_dualkv_varlen_func
+assert callable(flash_attn_dualkv_varlen_func)
+assert hasattr(torch.ops.flash_attn_3, "fwd")
+assert hasattr(torch.ops.flash_attn_3, "bwd")
+print("DualKV FA3 extension import: PASS")
+'
+
+{
+    echo "ninja_file=$NINJA_FILE"
+    echo "compiled_instantiations=$(echo "$ACTUAL_INSTANTIATIONS" | tr '\n' ',')"
+    echo "extension=$EXTENSION"
+    echo "extension_size=$(stat -c %s "$EXTENSION")"
+    echo "extension_sha256=$(sha256sum "$EXTENSION" | awk '{print $1}')"
+    echo "compile_status=PASS"
+} | tee -a "$RESULT_ROOT/manifest.txt"

@@ -55,6 +55,7 @@ DISABLE_APPENDKV = os.getenv("FLASH_ATTENTION_DISABLE_APPENDKV", "FALSE") == "TR
 DISABLE_LOCAL = os.getenv("FLASH_ATTENTION_DISABLE_LOCAL", "FALSE") == "TRUE"
 DISABLE_SOFTCAP = os.getenv("FLASH_ATTENTION_DISABLE_SOFTCAP", "FALSE") == "TRUE"
 DISABLE_PACKGQA = os.getenv("FLASH_ATTENTION_DISABLE_PACKGQA", "FALSE") == "TRUE"
+DISABLE_BF16 = os.getenv("FLASH_ATTENTION_DISABLE_BF16", "FALSE") == "TRUE"
 DISABLE_FP16 = os.getenv("FLASH_ATTENTION_DISABLE_FP16", "FALSE") == "TRUE"
 DISABLE_FP8 = os.getenv("FLASH_ATTENTION_DISABLE_FP8", "FALSE") == "TRUE"
 DISABLE_VARLEN = os.getenv("FLASH_ATTENTION_DISABLE_VARLEN", "FALSE") == "TRUE"
@@ -96,6 +97,7 @@ def create_build_config_file():
             "FLASHATTENTION_DISABLE_LOCAL": DISABLE_LOCAL,
             "FLASHATTENTION_DISABLE_SOFTCAP": DISABLE_SOFTCAP,
             "FLASHATTENTION_DISABLE_PACKGQA": DISABLE_PACKGQA,
+            "FLASHATTENTION_DISABLE_BF16": DISABLE_BF16,
             "FLASHATTENTION_DISABLE_FP16": DISABLE_FP16,
             "FLASHATTENTION_DISABLE_FP8": DISABLE_FP8,
             "FLASHATTENTION_DISABLE_VARLEN": DISABLE_VARLEN,
@@ -190,9 +192,17 @@ def _write_ninja_file(path,
     if with_cuda:
         flags.append(f'cuda_cflags = {" ".join(cuda_cflags)}')
         flags.append(f'cuda_post_cflags = {" ".join(cuda_post_cflags)}')
-        cuda_post_cflags_sm80 = [s if s != 'arch=compute_90a,code=sm_90a' else 'arch=compute_80,code=sm_80' for s in cuda_post_cflags]
+        cuda_post_cflags_sm80 = (
+            cuda_post_cflags
+            if DISABLE_SM8x
+            else [s if s != 'arch=compute_90a,code=sm_90a' else 'arch=compute_80,code=sm_80' for s in cuda_post_cflags]
+        )
         flags.append(f'cuda_post_cflags_sm80 = {" ".join(cuda_post_cflags_sm80)}')
-        cuda_post_cflags_sm80_sm90 = cuda_post_cflags + ['-gencode', 'arch=compute_80,code=sm_80']
+        cuda_post_cflags_sm80_sm90 = (
+            cuda_post_cflags
+            if DISABLE_SM8x
+            else cuda_post_cflags + ['-gencode', 'arch=compute_80,code=sm_80']
+        )
         flags.append(f'cuda_post_cflags_sm80_sm90 = {" ".join(cuda_post_cflags_sm80_sm90)}')
         cuda_post_cflags_sm100 = [s if s != 'arch=compute_90a,code=sm_90a' else 'arch=compute_100a,code=sm_100a' for s in cuda_post_cflags]
         flags.append(f'cuda_post_cflags_sm100 = {" ".join(cuda_post_cflags_sm100)}')
@@ -507,6 +517,7 @@ if not SKIP_CUDA_BUILD:
         + (["-DFLASHATTENTION_DISABLE_LOCAL"] if DISABLE_LOCAL else [])
         + (["-DFLASHATTENTION_DISABLE_SOFTCAP"] if DISABLE_SOFTCAP else [])
         + (["-DFLASHATTENTION_DISABLE_PACKGQA"] if DISABLE_PACKGQA else [])
+        + (["-DFLASHATTENTION_DISABLE_BF16"] if DISABLE_BF16 else [])
         + (["-DFLASHATTENTION_DISABLE_FP16"] if DISABLE_FP16 else [])
         + (["-DFLASHATTENTION_DISABLE_FP8"] if DISABLE_FP8 else [])
         + (["-DFLASHATTENTION_DISABLE_VARLEN"] if DISABLE_VARLEN else [])
@@ -522,10 +533,10 @@ if not SKIP_CUDA_BUILD:
         + (["-DFLASHATTENTION_DISABLE_HDIMDIFF192"] if DISABLE_HDIMDIFF192 else [])
     )
 
-    DTYPE_FWD_SM80 = ["bf16"] + (["fp16"] if not DISABLE_FP16 else [])
-    DTYPE_FWD_SM90 = ["bf16"] + (["fp16"] if not DISABLE_FP16 else []) + (["e4m3"] if not DISABLE_FP8 else [])
-    HALF_DTYPE_FWD_SM90 = ["bf16"] + (["fp16"] if not DISABLE_FP16 else [])
-    DTYPE_BWD = ["bf16"] + (["fp16"] if not DISABLE_FP16 else [])
+    DTYPE_FWD_SM80 = ([] if DISABLE_BF16 else ["bf16"]) + (["fp16"] if not DISABLE_FP16 else [])
+    DTYPE_FWD_SM90 = ([] if DISABLE_BF16 else ["bf16"]) + (["fp16"] if not DISABLE_FP16 else []) + (["e4m3"] if not DISABLE_FP8 else [])
+    HALF_DTYPE_FWD_SM90 = ([] if DISABLE_BF16 else ["bf16"]) + (["fp16"] if not DISABLE_FP16 else [])
+    DTYPE_BWD = ([] if DISABLE_BF16 else ["bf16"]) + (["fp16"] if not DISABLE_FP16 else [])
     HEAD_DIMENSIONS_BWD = (
         []
         + ([64] if not DISABLE_HDIM64 else [])

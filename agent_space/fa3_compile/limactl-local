@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+LAB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export LIMA_HOME="${DUALKV_FA3_LIMA_HOME:-/tmp/dualkv-fa3-lima}"
+
+if [[ -n "${LIMACTL_BIN:-}" ]]; then
+    LIMACTL="${LIMACTL_BIN}"
+elif [[ -x "$LAB_DIR/lima/bin/limactl" ]]; then
+    LIMACTL="$LAB_DIR/lima/bin/limactl"
+elif command -v limactl >/dev/null 2>&1; then
+    LIMACTL="$(command -v limactl)"
+else
+    echo "limactl was not found; run $LAB_DIR/setup-lima-fa3 first." >&2
+    exit 2
+fi
+
+exec "$LIMACTL" "$@"

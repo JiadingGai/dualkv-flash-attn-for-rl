@@ -314,6 +314,32 @@ class DualKVFA3SourceContractTest(unittest.TestCase):
         for boundary in ("127", "128", "129"):
             self.assertIn(boundary, tests)
 
+    def test_section41_compile_profile_has_only_required_instantiations(self):
+        compile_script = (
+            REPO_ROOT
+            / "agent_space/fa3_compile/compile-section41-in-container"
+        ).read_text()
+        setup = (REPO_ROOT / "flash-attention/hopper/setup.py").read_text()
+        for instantiation in (
+            "flash_bwd_hdim128_fp16_sm90.cu",
+            "flash_fwd_hdim128_fp16_packgqa_sm90.cu",
+            "flash_fwd_hdim128_fp16_sm90.cu",
+        ):
+            self.assertIn(instantiation, compile_script)
+        for disabled_feature in (
+            "FLASH_ATTENTION_DISABLE_SM80",
+            "FLASH_ATTENTION_DISABLE_BF16",
+            "FLASH_ATTENTION_DISABLE_FP8",
+            "FLASH_ATTENTION_DISABLE_HDIM64",
+            "FLASH_ATTENTION_DISABLE_HDIM96",
+            "FLASH_ATTENTION_DISABLE_HDIM192",
+            "FLASH_ATTENTION_DISABLE_HDIM256",
+        ):
+            self.assertIn(f"export {disabled_feature}=TRUE", compile_script)
+        self.assertIn("if DISABLE_SM8x", setup)
+        self.assertIn("DISABLE_BF16", setup)
+        self.assertIn("arch=compute_80", compile_script)
+
     def test_reproduction_scripts_use_the_two_supported_query_layouts(self):
         table1 = (REPO_ROOT / "experiments/reproduce_table1.py").read_text()
         table2 = (REPO_ROOT / "experiments/reproduce_table2.py").read_text()

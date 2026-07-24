@@ -321,6 +321,7 @@ template <int Arch, int Split, bool PagedKVNonTMA, bool PackGQA, bool Has_softca
 void run_mha_fwd_constexpr(Flash_fwd_params &params, cudaStream_t stream) {
     if (!params.is_e4m3) {
         if (params.is_bf16) {
+            #ifndef FLASHATTENTION_DISABLE_BF16
             #ifndef FLASHATTENTION_DISABLE_HDIM64
             if (params.d <= 64) {
                 #ifndef FLASHATTENTION_DISABLE_HDIMDIFF64
@@ -355,6 +356,9 @@ void run_mha_fwd_constexpr(Flash_fwd_params &params, cudaStream_t stream) {
             #endif
             #ifndef FLASHATTENTION_DISABLE_HDIM256
             if (params.d <= 256) { return run_mha_fwd_<Arch, cutlass::bfloat16_t, 256, 256, Split, PagedKVNonTMA, Has_softcap, PackGQA>(params, stream); }
+            #endif
+            #else
+            STD_TORCH_CHECK(false, "This flash attention build does not support BF16.");
             #endif
         } else {
             #ifndef FLASHATTENTION_DISABLE_FP16
@@ -460,11 +464,15 @@ void run_mha_fwd_combine(Flash_fwd_params &params, cudaStream_t stream, bool ena
             run_mha_fwd_combine_<float, float, 128>(params, stream, enable_pdl);
         }
     } else if (params.is_bf16) {
+        #ifndef FLASHATTENTION_DISABLE_BF16
         if (params.dv <= 64) {
             run_mha_fwd_combine_<cutlass::bfloat16_t, float, 64>(params, stream, enable_pdl);
         } else {
             run_mha_fwd_combine_<cutlass::bfloat16_t, float, 128>(params, stream, enable_pdl);
         }
+        #else
+        STD_TORCH_CHECK(false, "This flash attention build does not support BF16.");
+        #endif
     } else {
         if (params.dv <= 64) {
             run_mha_fwd_combine_<cutlass::half_t, float, 64>(params, stream, enable_pdl);
@@ -1296,6 +1304,7 @@ void run_mha_bwd_constexpr(Flash_bwd_params &params, cudaStream_t stream) {
         STD_TORCH_CHECK(false, "This flash attention build does not support FP16.");
         #endif
     } else {
+        #ifndef FLASHATTENTION_DISABLE_BF16
         #ifndef FLASHATTENTION_DISABLE_HDIM64
         if (params.d_rounded == 64) { return run_mha_bwd_<Arch, cutlass::bfloat16_t, 64, Has_softcap>(params, stream); }
         #endif
@@ -1310,6 +1319,9 @@ void run_mha_bwd_constexpr(Flash_bwd_params &params, cudaStream_t stream) {
         #endif
         #ifndef FLASHATTENTION_DISABLE_HDIM256
         if (params.d_rounded == 256) { return run_mha_bwd_<Arch, cutlass::bfloat16_t, 256, Has_softcap>(params, stream); }
+        #endif
+        #else
+        STD_TORCH_CHECK(false, "This flash attention build does not support BF16.");
         #endif
     }
 }

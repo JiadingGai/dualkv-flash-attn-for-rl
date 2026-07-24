@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+LAB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$LAB_DIR/../.." && pwd)"
+LIMA_VERSION="${LIMA_VERSION:-2.1.3}"
+LIMA_ARCHIVE="lima-${LIMA_VERSION}-Darwin-arm64.tar.gz"
+LIMA_URL="https://github.com/lima-vm/lima/releases/download/v${LIMA_VERSION}/${LIMA_ARCHIVE}"
+export LIMA_HOME="${DUALKV_FA3_LIMA_HOME:-/tmp/dualkv-fa3-lima}"
+VM_NAME="dualkv-fa3-build"
+
+if [[ "$(uname -s)" != "Darwin" || "$(uname -m)" != "arm64" ]]; then
+    echo "This helper targets Apple Silicon macOS." >&2
+    exit 2
+fi
+
+if [[ -n "${LIMACTL_BIN:-}" ]]; then
+    LIMACTL="${LIMACTL_BIN}"
+elif command -v limactl >/dev/null 2>&1; then
+    LIMACTL="$(command -v limactl)"
+else
+    LIMACTL="$LAB_DIR/lima/bin/limactl"
+    if [[ ! -x "$LIMACTL" ]]; then
+        mkdir -p "$LAB_DIR/lima"
+        if [[ ! -f "$LAB_DIR/$LIMA_ARCHIVE" ]]; then
+            curl -L "$LIMA_URL" -o "$LAB_DIR/$LIMA_ARCHIVE"
+        fi
+        tar -xzf "$LAB_DIR/$LIMA_ARCHIVE" \
+            -C "$LAB_DIR/lima" \
+            --strip-components=1
+    fi
+fi
+
+mkdir -p "$LIMA_HOME"
+
+if ! "$LIMACTL" list --format '{{.Name}}' | grep -qx "$VM_NAME"; then
+    "$LIMACTL" create \
+        --name="$VM_NAME" \
+        --arch=aarch64 \
+        --cpus=6 \
+        --memory=10 \
+        --disk=80 \
+        --mount-only "$REPO_ROOT:w" \
+        --mount-writable \
+        --tty=false \
+        template:docker
+fi
+
+if [[ "$("$LIMACTL" list "$VM_NAME" --format '{{.Status}}')" != "Running" ]]; then
+    "$LIMACTL" start "$VM_NAME"
+fi
+
+"$LIMACTL" shell "$VM_NAME" -- bash -lc '
+    set -euo pipefail
+    test "$(uname -m)" = "aarch64"
+    docker version >/dev/null
+'
+
+echo "$VM_NAME is ready."
+echo "Run: $LAB_DIR/run-section41-compile"
