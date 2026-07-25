@@ -1,0 +1,24 @@
+tokenizer:
+  name_or_path: Qwen/Qwen3-8B
+  revision: main
+  use_fast: true
+  apply_chat_template_kwargs:
+    enable_thinking: true
+
+datasets:
+  - key: gsm8k
+    name: openai/gsm8k
+    config: main
+    revision: main
+    split: train
+    domain: short_reasoning
+    max_examples: null
+    seed: 20260725
+    prompt_adapter: gsm8k_verl
+    instruction_suffix: 'Let''s think step by step and output the final answer after "####".'
+    response_source: reference_solution_proxy
+
+analysis:
+  rollout_multiplicities: [4, 8, 16, 32]
+  max_prompt_tokens: 8192
+  validation_examples: 10
