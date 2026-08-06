@@ -2,21 +2,25 @@
 
 ## Status
 
-The `fa3_devel` branch implements the first exact training extension of DualKV
-to FA3. It preserves one physical prompt K/V copy in forward and backward. The
-implementation is source- and mathematics-validated, but still requires an
-SM90 build and H100 execution before performance or numerical claims are made.
+The `fa3_devel` branch implements an exact two-part DualKV training path on
+FA3. It preserves one physical prompt K/V copy in forward and returns the exact
+sum of all response contributions to the shared prompt gradients in backward.
 
-Current support:
+H100-validated scope:
 
-- packed variable-length decoded queries and decoded K/V;
-- both repository query layouts: Table 1 prompt-once
-  `[P + R0, R1, ...]` and Table 2 / production Split-Q `[R0, R1, ...]`;
-- a single dense shared prompt K/V per prompt group;
-- causal decoded attention;
-- BF16 or FP16 through FA3's existing type dispatch;
-- GQA, MQA, and MHA through the FP32 dK/dV accumulation epilogue;
-- nondeterministic backward.
+- the Table 1 prompt-once query layout `[P + R0, R1, ...]`;
+- equal-length decoded responses using FA3's fixed-length batched GQA path;
+- Qwen3-8B's `(H=32, H_k=8, d=128)` attention topology;
+- FP16 causal attention and nondeterministic backward;
+- one dense shared prompt K/V per prompt group;
+- H100 SXM 80GB execution, numerical checks, repeated backward, memory
+  checking, and the four-backend Table 1 benchmark.
+
+Implemented but not yet fully H100-validated:
+
+- the Table 2 / production Split-Q layout `[R0, R1, ...]`;
+- irregular packed variable-length decoded queries and decoded K/V;
+- BF16 and the wider MHA, MQA, and GQA configuration matrix.
 
 Not yet supported:
 
@@ -41,9 +45,17 @@ O = exp(L_context - L) O_context + exp(L_decoded - L) O_decoded
 `kv_batch_idx` maps every logical response batch to the one physical context
 K/V batch. The merge is performed in FP32 and cast to the input dtype.
 
-In backward, each partition receives the merged `O` and `L`. FA backward forms
-the correction term `D = dO · O` and probabilities from the supplied global
-LSE, so each call produces that partition's exact contribution:
+In backward, partition `p` receives the merged output `O`, its local LSE `L_p`,
+and the upstream gradient weighted by its global softmax mass:
+
+```text
+w_p = exp(L_p - L)
+dO_p = w_p dO
+```
+
+FA3 backward then forms its probabilities from `L_p` and its correction term
+from `dO_p` and the merged `O`. This produces the partition's exact contribution
+to the global-attention derivative:
 
 ```text
 dQ = dQ_context + dQ_decoded
@@ -51,10 +63,11 @@ dK_context, dV_context = sum over every response
 dK_decoded, dV_decoded = per-response gradients
 ```
 
-The context K/V is presented to backward as a logical batch with batch stride
-zero. FA3's FP32 GQA accumulation epilogue is selected even for MHA when this
-shared layout is detected. All logical batches bulk-reduce-add into the same
-physical prompt gradient, which is converted to the output dtype once.
+The context-gradient output is exposed as a shared zero-batch-stride view, but
+FA3's TMA epilogue does not write concurrently into aliased storage. Instead,
+it writes one private FP32 dK/dV accumulator slice per response. A dedicated
+FP32 kernel reduces those slices, after which FA3's postprocessor performs one
+layout conversion and one cast to the output dtype.
 
 ## Implementation map
 
@@ -66,7 +79,7 @@ physical prompt gradient, which is converted to the output dtype once.
 - `flash-attention/hopper/flash_api_stable.cpp`
   - equivalent Torch 2.9 stable-ABI implementation
 - `flash-attention/hopper/flash_bwd_launch_template.h`
-  - zero-batch-stride dK/dV accumulation and single prompt postprocess
+  - per-response FP32 dK/dV scratch, dedicated reduction, and one postprocess
 - `verl/verl/models/transformers/monkey_patch.py`
   - explicit FA2/FA3 DualKV backend dispatch
 
@@ -84,15 +97,17 @@ bash -n experiments/run_qwen3_8b_longreason_dualkv_fa3.sh
 git diff --check
 ```
 
-The pure-Python test proves:
+The pure-Python test checks:
 
 1. merging the two partition outputs by their LSE values equals dense attention;
-2. using the global merged output and LSE in both backward partitions gives the
-   dense-attention gradient;
+2. using the global merged output, each partition's local LSE, and its weighted
+   upstream gradient gives the dense-attention gradient;
 3. the shared prompt gradient sums contributions from every response;
 4. Torch 2.9 and legacy C++ APIs retain the same shared-KV contract.
 
-## Required H100 validation
+These source-level checks do not replace compiled H100 execution.
+
+## Recorded H100 validation and remaining coverage
 
 After building the local Hopper package:
 
@@ -100,20 +115,28 @@ After building the local Hopper package:
 cd flash-attention/hopper
 FLASH_ATTENTION_FORCE_BUILD=TRUE pip install -e . --no-build-isolation
 cd ../..
-pytest -q flash-attention/hopper/test_dualkv.py
+pytest -q \
+  flash-attention/hopper/test_dualkv.py::test_table1_prompt_once_kernel_contract_qwen3_fp16
 ```
 
 `FLASH_ATTENTION_FORCE_BUILD=TRUE` is required. Without it, FA3's setup may
 download an upstream cached wheel whose CUDA extension does not contain the
 shared-KV backward changes.
 
-The test has named reduced-size versions of the correctness gates used by
-`experiments/reproduce_table1.py` and `experiments/reproduce_table2.py`. It
-preserves Qwen3-8B's `(H=32, H_k=8, d=128)` topology and each table's packed-Q
-layout while keeping sequence lengths small enough for a dense FP32 oracle. It
-checks output, LSE, and all five input gradients in FP16. The remaining matrix
-covers BF16, MHA/GQA, variable response lengths, prompt and response lengths
-around the 128-token tile boundary, and repeated shared-context backward.
+The saved H100 SXM 80GB validation for the Table 1 path records:
+
+- output, LSE, dQ, shared dK/dV, and decoded dK/dV agreement with a dense FP32
+  reference;
+- three repeated backward executions passing;
+- zero errors from CUDA Compute Sanitizer;
+- all four complete H100 benchmark repetitions finishing successfully.
+
+The source test suite also defines Table 2, BF16, MHA/MQA, irregular
+variable-length, and tile-boundary cases. Those broader cases were not all part
+of the saved successful H100 run and remain pending full GPU validation. In
+particular, the validated equal-length Table 1 path deliberately uses FA3's
+fixed-length batched GQA kernel rather than its packed-variable-length GQA
+backward path.
 
 ## Monolithic performance path
 

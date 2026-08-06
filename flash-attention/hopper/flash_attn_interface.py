@@ -748,14 +748,15 @@ class FlashAttnDualKVVarlenFunc(torch.autograd.Function):
     """Exact DualKV attention composed from two FA3 attention partitions.
 
     The context K/V is stored once. Decoded queries attend to it through
-    ``kv_batch_idx`` and attend to their per-response decoded K/V through the
-    ordinary variable-length causal kernel. The two online-softmax results are
-    merged using their log-sum-exp values.
+    ``kv_batch_idx`` and attend to their per-response decoded K/V through an
+    ordinary causal kernel. Equal-length responses use FA3's fixed-length
+    batched GQA path; irregular responses use the packed variable-length path.
+    The two online-softmax results are merged using their log-sum-exp values.
 
     Backward supplies the merged output and LSE to both FA3 backward calls.
     This yields the exact full-attention gradient for each partition. The
-    context K/V is exposed as a zero-batch-stride view so the CUDA epilogue can
-    reduce all response contributions into one physical gradient buffer.
+    CUDA writes one FP32 context-gradient scratch slice per response, reduces
+    those slices in FP32, and performs one final conversion to the output dtype.
     """
 
     @staticmethod
@@ -808,6 +809,11 @@ class FlashAttnDualKVVarlenFunc(torch.autograd.Function):
             softmax_scale = q.shape[-1] ** (-0.5)
 
         num_sequences = cu_seqlens_q.numel() - 1
+        decoded_is_fixed = (
+            max_seqlen_q == max_seqlen_k_decoded
+            and q.shape[0] == num_sequences * max_seqlen_q
+            and k_decoded.shape[0] == num_sequences * max_seqlen_k_decoded
+        )
         kv_batch_idx = torch.zeros(num_sequences, dtype=torch.int32, device=q.device)
         k_context_batched = k_context.unsqueeze(0)
         v_context_batched = v_context.unsqueeze(0)
@@ -824,18 +830,46 @@ class FlashAttnDualKVVarlenFunc(torch.autograd.Function):
             causal=False,
             sm_margin=sm_margin,
         )
-        out_decoded, lse_decoded, _, _ = _flash_attn_forward(
-            q,
-            k_decoded,
-            v_decoded,
-            cu_seqlens_q=cu_seqlens_q,
-            cu_seqlens_k=cu_seqlens_k_decoded,
-            max_seqlen_q=max_seqlen_q,
-            max_seqlen_k=max_seqlen_k_decoded,
-            softmax_scale=softmax_scale,
-            causal=causal,
-            sm_margin=sm_margin,
-        )
+        if decoded_is_fixed:
+            q_fixed = q.reshape(
+                num_sequences, max_seqlen_q, q.shape[1], q.shape[2]
+            )
+            k_fixed = k_decoded.reshape(
+                num_sequences,
+                max_seqlen_k_decoded,
+                k_decoded.shape[1],
+                k_decoded.shape[2],
+            )
+            v_fixed = v_decoded.reshape_as(k_fixed)
+            out_decoded_fixed, lse_decoded_fixed, _, _ = _flash_attn_forward(
+                q_fixed,
+                k_fixed,
+                v_fixed,
+                softmax_scale=softmax_scale,
+                causal=causal,
+                sm_margin=sm_margin,
+            )
+            out_decoded = out_decoded_fixed.reshape(
+                q.shape[0], q.shape[1], v_decoded.shape[2]
+            )
+            lse_decoded = (
+                lse_decoded_fixed.permute(1, 0, 2)
+                .reshape(q.shape[1], q.shape[0])
+                .contiguous()
+            )
+        else:
+            out_decoded, lse_decoded, _, _ = _flash_attn_forward(
+                q,
+                k_decoded,
+                v_decoded,
+                cu_seqlens_q=cu_seqlens_q,
+                cu_seqlens_k=cu_seqlens_k_decoded,
+                max_seqlen_q=max_seqlen_q,
+                max_seqlen_k=max_seqlen_k_decoded,
+                softmax_scale=softmax_scale,
+                causal=causal,
+                sm_margin=sm_margin,
+            )
 
         softmax_lse = torch.logaddexp(lse_context, lse_decoded)
         weight_context = torch.exp(lse_context - softmax_lse).transpose(0, 1).unsqueeze(-1)
@@ -853,6 +887,8 @@ class FlashAttnDualKVVarlenFunc(torch.autograd.Function):
             v_decoded,
             out,
             softmax_lse,
+            lse_context,
+            lse_decoded,
             cu_seqlens_q,
             cu_seqlens_k_decoded,
         )
@@ -862,6 +898,8 @@ class FlashAttnDualKVVarlenFunc(torch.autograd.Function):
         ctx.softmax_scale = softmax_scale
         ctx.causal = causal
         ctx.sm_margin = sm_margin
+        ctx.decoded_is_fixed = decoded_is_fixed
+        ctx.num_sequences = num_sequences
         return (out, softmax_lse) if return_softmax else out
 
     @staticmethod
@@ -874,11 +912,91 @@ class FlashAttnDualKVVarlenFunc(torch.autograd.Function):
             v_decoded,
             out,
             softmax_lse,
+            lse_context,
+            lse_decoded,
             cu_seqlens_q,
             cu_seqlens_k_decoded,
         ) = ctx.saved_tensors
         dout = maybe_contiguous(dout)
-        num_sequences = cu_seqlens_q.numel() - 1
+        num_sequences = ctx.num_sequences
+
+        # FA3 backward is numerically stable when its probabilities are
+        # normalized within one attention partition. Weighting dO by the
+        # partition's global softmax mass while supplying the local LSE gives
+        # exactly the global-attention derivative:
+        #   P_local * (w*dP - w*D_global) = P_global * (dP - D_global).
+        weight_context = torch.exp(lse_context - softmax_lse).transpose(0, 1).unsqueeze(-1)
+        weight_decoded = torch.exp(lse_decoded - softmax_lse).transpose(0, 1).unsqueeze(-1)
+        dout_context = (dout.float() * weight_context).to(dout.dtype)
+        dout_decoded = (dout.float() * weight_decoded).to(dout.dtype)
+
+        if ctx.decoded_is_fixed:
+            q_fixed = q.reshape(
+                num_sequences, ctx.max_seqlen_q, q.shape[1], q.shape[2]
+            )
+            k_fixed = k_decoded.reshape(
+                num_sequences,
+                ctx.max_seqlen_k_decoded,
+                k_decoded.shape[1],
+                k_decoded.shape[2],
+            )
+            v_fixed = v_decoded.reshape_as(k_fixed)
+            dout_fixed = dout_decoded.reshape_as(q_fixed)
+            out_fixed = out.reshape(
+                num_sequences,
+                ctx.max_seqlen_q,
+                out.shape[1],
+                out.shape[2],
+            )
+            lse_fixed = (
+                lse_decoded.reshape(q.shape[1], num_sequences, ctx.max_seqlen_q)
+                .permute(1, 0, 2)
+                .contiguous()
+            )
+            dq_decoded_fixed = torch.empty_like(q_fixed)
+            dk_decoded_fixed = torch.empty_like(k_fixed)
+            dv_decoded_fixed = torch.empty_like(v_fixed)
+            _flash_attn_backward(
+                dout_fixed,
+                q_fixed,
+                k_fixed,
+                v_fixed,
+                out_fixed,
+                lse_fixed,
+                dq=dq_decoded_fixed,
+                dk=dk_decoded_fixed,
+                dv=dv_decoded_fixed,
+                softmax_scale=ctx.softmax_scale,
+                is_causal=ctx.causal,
+                deterministic=False,
+                sm_margin=ctx.sm_margin,
+            )
+            dq_decoded = dq_decoded_fixed.reshape_as(q)
+            dk_decoded = dk_decoded_fixed.reshape_as(k_decoded)
+            dv_decoded = dv_decoded_fixed.reshape_as(v_decoded)
+        else:
+            dq_decoded = torch.empty_like(q)
+            dk_decoded = torch.empty_like(k_decoded)
+            dv_decoded = torch.empty_like(v_decoded)
+            _flash_attn_backward(
+                dout_decoded,
+                q,
+                k_decoded,
+                v_decoded,
+                out,
+                lse_decoded,
+                cu_seqlens_q=cu_seqlens_q,
+                cu_seqlens_k=cu_seqlens_k_decoded,
+                max_seqlen_q=ctx.max_seqlen_q,
+                max_seqlen_k=ctx.max_seqlen_k_decoded,
+                dq=dq_decoded,
+                dk=dk_decoded,
+                dv=dv_decoded,
+                softmax_scale=ctx.softmax_scale,
+                is_causal=ctx.causal,
+                deterministic=False,
+                sm_margin=ctx.sm_margin,
+            )
 
         dq_context = torch.empty_like(q)
         dk_context = torch.empty_like(k_context)
@@ -889,12 +1007,12 @@ class FlashAttnDualKVVarlenFunc(torch.autograd.Function):
         dv_context_batched = dv_context.unsqueeze(0).expand(num_sequences, -1, -1, -1)
 
         _flash_attn_backward(
-            dout,
+            dout_context,
             q,
             k_context_batched,
             v_context_batched,
             out,
-            softmax_lse,
+            lse_context,
             cu_seqlens_q=cu_seqlens_q,
             max_seqlen_q=ctx.max_seqlen_q,
             max_seqlen_k=ctx.context_seqlen,
@@ -903,29 +1021,6 @@ class FlashAttnDualKVVarlenFunc(torch.autograd.Function):
             dv=dv_context_batched,
             softmax_scale=ctx.softmax_scale,
             is_causal=False,
-            deterministic=False,
-            sm_margin=ctx.sm_margin,
-        )
-
-        dq_decoded = torch.empty_like(q)
-        dk_decoded = torch.empty_like(k_decoded)
-        dv_decoded = torch.empty_like(v_decoded)
-        _flash_attn_backward(
-            dout,
-            q,
-            k_decoded,
-            v_decoded,
-            out,
-            softmax_lse,
-            cu_seqlens_q=cu_seqlens_q,
-            cu_seqlens_k=cu_seqlens_k_decoded,
-            max_seqlen_q=ctx.max_seqlen_q,
-            max_seqlen_k=ctx.max_seqlen_k_decoded,
-            dq=dq_decoded,
-            dk=dk_decoded,
-            dv=dv_decoded,
-            softmax_scale=ctx.softmax_scale,
-            is_causal=ctx.causal,
             deterministic=False,
             sm_margin=ctx.sm_margin,
         )

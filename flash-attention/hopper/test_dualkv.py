@@ -187,9 +187,10 @@ def _assert_matches_reference(
         )
 
         output_atol = 1e-2 if dtype == torch.float16 else 2e-2
+        output_rtol = 1e-3
         grad_atol = 2e-2 if dtype == torch.float16 else 5e-2
         torch.testing.assert_close(
-            out.float(), out_ref, atol=output_atol, rtol=output_atol
+            out.float(), out_ref, atol=output_atol, rtol=output_rtol
         )
         torch.testing.assert_close(lse.float(), lse_ref, atol=2e-3, rtol=2e-3)
 
@@ -213,13 +214,15 @@ def _assert_matches_reference(
                 ref_v_decoded.grad,
             ),
         ):
-            torch.testing.assert_close(
-                grad.float(),
-                grad_ref.float(),
-                atol=grad_atol,
-                rtol=grad_atol,
-                msg=name,
-            )
+            try:
+                torch.testing.assert_close(
+                    grad.float(),
+                    grad_ref.float(),
+                    atol=grad_atol,
+                    rtol=grad_atol,
+                )
+            except AssertionError as error:
+                raise AssertionError(f"{name}\n{error}") from error
 
 
 def test_table1_prompt_once_kernel_contract_qwen3_fp16():

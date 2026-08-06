@@ -1589,9 +1589,9 @@ std::tuple<Tensor, Tensor, Tensor, Tensor, Tensor> mha_bwd(
     }
     if (needs_kv_accum) {  // MQA / GQA, or DualKV shared prompt reduction
         if (shared_kv) {
-            dk_accum = torch::stable::new_empty(q, {1, num_heads_k, seqlen_k_rounded * head_size_rounded}, std::make_optional(torch::headeronly::ScalarType::Float));
+            dk_accum = torch::stable::new_empty(q, {batch_size, num_heads_k, seqlen_k_rounded * head_size_rounded}, std::make_optional(torch::headeronly::ScalarType::Float));
             dk_accum = torch::stable::fill_(dk_accum, 0.0);
-            dv_accum = torch::stable::new_empty(q, {1, num_heads_k, seqlen_k_rounded * head_size_v_rounded}, std::make_optional(torch::headeronly::ScalarType::Float));
+            dv_accum = torch::stable::new_empty(q, {batch_size, num_heads_k, seqlen_k_rounded * head_size_v_rounded}, std::make_optional(torch::headeronly::ScalarType::Float));
             dv_accum = torch::stable::fill_(dv_accum, 0.0);
         } else if (!is_varlen) {
             dk_accum = torch::stable::new_empty(q, {batch_size, num_heads_k, seqlen_k_rounded * head_size_rounded}, std::make_optional(torch::headeronly::ScalarType::Float));

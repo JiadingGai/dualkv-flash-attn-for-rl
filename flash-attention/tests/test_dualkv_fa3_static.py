@@ -257,7 +257,7 @@ class DualKVFA3SourceContractTest(unittest.TestCase):
             self.assertIn(fragment, legacy)
             self.assertIn(fragment, stable)
 
-    def test_shared_gradient_epilogue_uses_zero_batch_stride(self):
+    def test_shared_gradient_uses_per_response_fp32_then_reduces_once(self):
         launch = (
             REPO_ROOT / "flash-attention/hopper/flash_bwd_launch_template.h"
         ).read_text()
@@ -266,8 +266,15 @@ class DualKVFA3SourceContractTest(unittest.TestCase):
         ).read_text()
         self.assertIn("params.b_k == 1 && params.b > 1", launch)
         self.assertIn("params.h != params.h_k || params.b_k != params.b", launch)
+        self.assertIn("template <typename ElementAccum>", launch)
+        self.assertIn("flash_bwd_reduce_shared_dkv_accum", launch)
+        self.assertGreaterEqual(
+            launch.count("flash_bwd_reduce_shared_dkv_accum<ElementAccum>"), 2
+        )
+        self.assertIn("for (int batch = 0; batch < batch_size; ++batch)", launch)
+        self.assertIn("accum[linear_idx] = sum", launch)
         self.assertIn("batch_k_postprocess = shared_kv ? 1 : batch_k", launch)
-        self.assertGreaterEqual(launch.count("!is_varlen_k && !shared_kv"), 4)
+        self.assertGreaterEqual(launch.count("!is_varlen_k ?"), 4)
         self.assertIn("SM90_BULK_REDUCE_ADD::copy", epilogue)
 
     def test_forward_maps_all_responses_to_one_context_batch(self):

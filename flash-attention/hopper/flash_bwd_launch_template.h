@@ -24,6 +24,28 @@
 
 using namespace cute;
 
+// FA3's TMA epilogue cannot safely alias the batch dimension of its dK/dV
+// destination. For DualKV shared K/V, accumulate each logical response into
+// a distinct FP32 batch slice, reduce the identically swizzled slices in FP32,
+// and let the standard FA3 postprocessor perform one final layout conversion
+// and low-precision cast.
+template <typename ElementAccum>
+__global__ void flash_bwd_reduce_shared_dkv_accum(
+        ElementAccum* __restrict__ accum,
+        int batch_size,
+        int64_t elements_per_batch) {
+    int64_t const linear_idx =
+        static_cast<int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (linear_idx >= elements_per_batch) {
+        return;
+    }
+    ElementAccum sum = ElementAccum(0);
+    for (int batch = 0; batch < batch_size; ++batch) {
+        sum += accum[static_cast<int64_t>(batch) * elements_per_batch + linear_idx];
+    }
+    accum[linear_idx] = sum;
+}
+
 template <int Arch, int kHeadDim, int kBlockM, int kBlockN, typename Element,
           bool Is_causal, bool Is_local, bool Has_softcap, bool Varlen, bool Deterministic, bool GQA,
           int Stages_dO=2, int Stages_dS_or_QSm80=2,
@@ -45,9 +67,9 @@ void run_flash_bwd(Flash_bwd_params &params, cudaStream_t stream) {
     int seqlen_k_rounded = !is_varlen_k ? params.seqlen_k_rounded : total_k_padded_rounded;
     int batch_q = !is_varlen_q ? params.b : 1;
     int batch_k = !is_varlen_k ? params.b : 1;
-    // DualKV represents the shared prompt K/V as a zero-batch-stride tensor.
-    // Keep the logical batch extent for TMA bounds, but reduce every batch's
-    // dK/dV contribution into the same physical FP32 accumulation buffer.
+    // DualKV represents the shared prompt K/V output as a zero-batch-stride
+    // tensor. The main kernel still writes one FP32 accumulator slice per
+    // response; a separate kernel reduces those slices after the epilogue.
     bool const shared_kv = !is_varlen_k && params.b_k == 1 && params.b > 1;
 
     using TileShape_MK = cute::Shape<Int<kBlockM>, Int<kHeadDim>>;
@@ -153,7 +175,7 @@ void run_flash_bwd(Flash_bwd_params &params, cudaStream_t stream) {
             } else {
                 return typename CollectiveEpilogue::StridedKV {
                     _1{}, params.d_rounded * seqlen_k_rounded,
-                    !is_varlen_k && !shared_kv ? params.h_k * params.d_rounded * params.seqlen_k_rounded : 0
+                    !is_varlen_k ? params.h_k * params.d_rounded * params.seqlen_k_rounded : 0
                 };  // stride_dKaccum
             }
         }(),
@@ -171,7 +193,7 @@ void run_flash_bwd(Flash_bwd_params &params, cudaStream_t stream) {
             } else {
                 return typename CollectiveEpilogue::StridedKV {
                     _1{}, params.dv_rounded * seqlen_k_rounded,
-                    !is_varlen_k && !shared_kv ? params.h_k * params.dv_rounded * params.seqlen_k_rounded : 0
+                    !is_varlen_k ? params.h_k * params.dv_rounded * params.seqlen_k_rounded : 0
                 };  // stride_dVaccum
             }
         }(),
@@ -297,8 +319,31 @@ void run_flash_bwd(Flash_bwd_params &params, cudaStream_t stream) {
         if (smem_size_postprocess >= 48 * 1024) {
             CHECK_CUDA(cudaFuncSetAttribute(cutlass::device_kernel<PostprocessKerneldKV>, cudaFuncAttributeMaxDynamicSharedMemorySize, smem_size_postprocess));
         }
-        CHECK_CUTLASS(cutlass::kernel_launch<PostprocessKerneldKV>(grid_n_postprocess, PostprocessKerneldKV::MaxThreadsPerBlock, smem_size_postprocess, stream, postprocess_dK_params, false /*launch_with_pdl*/));
-        CHECK_CUTLASS(cutlass::kernel_launch<PostprocessKerneldKV>(grid_n_postprocess, PostprocessKerneldKV::MaxThreadsPerBlock, smem_size_postprocess, stream, postprocess_dV_params, false /*launch_with_pdl*/));
+        if (shared_kv) {
+            constexpr int kThreads = 256;
+            int64_t const elements_dk =
+                static_cast<int64_t>(params.h_k) * seqlen_k_rounded * params.d_rounded;
+            int64_t const elements_dv =
+                static_cast<int64_t>(params.h_k) * seqlen_k_rounded * params.dv_rounded;
+            flash_bwd_reduce_shared_dkv_accum<ElementAccum>
+                <<<(elements_dk + kThreads - 1) / kThreads, kThreads, 0, stream>>>(
+                    static_cast<ElementAccum*>(params.dk_accum_ptr),
+                    params.b, elements_dk);
+            CHECK_CUDA(cudaGetLastError());
+            flash_bwd_reduce_shared_dkv_accum<ElementAccum>
+                <<<(elements_dv + kThreads - 1) / kThreads, kThreads, 0, stream>>>(
+                    static_cast<ElementAccum*>(params.dv_accum_ptr),
+                    params.b, elements_dv);
+            CHECK_CUDA(cudaGetLastError());
+        }
+        CHECK_CUTLASS(cutlass::kernel_launch<PostprocessKerneldKV>(
+            grid_n_postprocess, PostprocessKerneldKV::MaxThreadsPerBlock,
+            smem_size_postprocess, stream, postprocess_dK_params,
+            false /*launch_with_pdl*/));
+        CHECK_CUTLASS(cutlass::kernel_launch<PostprocessKerneldKV>(
+            grid_n_postprocess, PostprocessKerneldKV::MaxThreadsPerBlock,
+            smem_size_postprocess, stream, postprocess_dV_params,
+            false /*launch_with_pdl*/));
     }
 
 }
