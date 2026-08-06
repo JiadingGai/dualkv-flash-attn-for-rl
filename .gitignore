@@ -38,3 +38,8 @@ wandb/
 flash-attention/build/
 flash-attention/*.egg-info/
 flash-attention/csrc/cutlass/
+
+# Local validation and generated analysis artifacts
+/agent_space/runpod_h100_artifacts/
+/outputs/
+/tmp/

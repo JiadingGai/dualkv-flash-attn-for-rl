@@ -61,6 +61,10 @@ BASE_WHEEL_URL = (
 # SKIP_CUDA_BUILD: Intended to allow CI to use a simple `python setup.py sdist` run to copy over raw files, without any cuda compilation
 FORCE_BUILD = os.getenv("FLASH_ATTENTION_FORCE_BUILD", "FALSE") == "TRUE"
 SKIP_CUDA_BUILD = os.getenv("FLASH_ATTENTION_SKIP_CUDA_BUILD", "FALSE") == "TRUE"
+# Compile only the FP16, head-dim 128, causal FA2 and DualKV kernels used by
+# experiments/reproduce_table1_h100.py. This deliberately produces a
+# benchmark-specific wheel rather than a general-purpose FlashAttention wheel.
+TABLE1_ONLY_BUILD = os.getenv("DUALKV_TABLE1_ONLY_BUILD", "FALSE") == "TRUE"
 # For CI, we want the option to build with C++11 ABI since the nvcr images use C++11 ABI
 FORCE_CXX11_ABI = os.getenv("FLASH_ATTENTION_FORCE_CXX11_ABI", "FALSE") == "TRUE"
 ROCM_BACKEND: Optional[Literal["triton", "ck"]] = None
@@ -293,8 +297,12 @@ if not SKIP_CUDA_BUILD and not IS_ROCM:
     # "-DFLASHATTENTION_DISABLE_UNEVEN_K",
     # "-DFLASHATTENTION_DISABLE_LOCAL",
     ]
+    if TABLE1_ONLY_BUILD:
+        nvcc_flags.append("-DFLASHATTENTION_TABLE1_ONLY")
 
     compiler_c17_flag=["-O3", "-std=c++17"]
+    if TABLE1_ONLY_BUILD:
+        compiler_c17_flag.append("-DFLASHATTENTION_TABLE1_ONLY")
     # Add Windows-specific flags
     if sys.platform == "win32" and os.getenv('DISTUTILS_USE_SDK') == '1':
         nvcc_flags.extend(["-Xcompiler", "/Zc:__cplusplus"])
@@ -303,7 +311,13 @@ if not SKIP_CUDA_BUILD and not IS_ROCM:
     ext_modules.append(
         CUDAExtension(
             name="flash_attn_2_cuda",
-            sources=[
+            sources=([
+                "csrc/flash_attn/flash_api.cpp",
+                "csrc/flash_attn/src/flash_fwd_hdim128_fp16_causal_sm80.cu",
+                "csrc/flash_attn/src/flash_bwd_hdim128_fp16_causal_sm80.cu",
+                "csrc/flash_attn/src/flash_fwd_dualkv_hdim128_fp16_causal_sm80.cu",
+                "csrc/flash_attn/src/flash_bwd_dualkv_hdim128_fp16_causal_sm80.cu",
+            ] if TABLE1_ONLY_BUILD else [
                 "csrc/flash_attn/flash_api.cpp",
                 "csrc/flash_attn/src/flash_fwd_hdim32_fp16_sm80.cu",
                 "csrc/flash_attn/src/flash_fwd_hdim32_bf16_sm80.cu",
@@ -401,7 +415,7 @@ if not SKIP_CUDA_BUILD and not IS_ROCM:
                 "csrc/flash_attn/src/flash_bwd_dualkv_hdim192_bf16_causal_sm80.cu",
                 "csrc/flash_attn/src/flash_bwd_dualkv_hdim256_bf16_sm80.cu",
                 "csrc/flash_attn/src/flash_bwd_dualkv_hdim256_bf16_causal_sm80.cu",
-            ],
+            ]),
             extra_compile_args={
                 "cxx": compiler_c17_flag,
                 "nvcc": append_nvcc_threads(nvcc_flags + cc_flag),

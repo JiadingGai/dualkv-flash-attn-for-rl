@@ -241,6 +241,14 @@ void set_params_dgrad(Flash_bwd_params &params,
 }
 
 void run_mha_fwd(Flash_fwd_params &params, cudaStream_t stream, bool force_split_kernel=false) {
+#ifdef FLASHATTENTION_TABLE1_ONLY
+    TORCH_CHECK(!params.is_bf16, "Table-1-only build supports FP16 only");
+    TORCH_CHECK(params.d == 128, "Table-1-only build supports head dimension 128 only");
+    TORCH_CHECK(params.is_causal, "Table-1-only build supports causal attention only");
+    TORCH_CHECK(params.num_splits <= 1 && !force_split_kernel,
+                "Table-1-only build does not support split or paged KV");
+    run_mha_fwd_<cutlass::half_t, 128, true>(params, stream);
+#else
     FP16_SWITCH(!params.is_bf16, [&] {
         HEADDIM_SWITCH(params.d, [&] {
             BOOL_SWITCH(params.is_causal, Is_causal, [&] {
@@ -252,6 +260,7 @@ void run_mha_fwd(Flash_fwd_params &params, cudaStream_t stream, bool force_split
             });
         });
     });
+#endif
 }
 
 // Find the number of splits that maximizes the occupancy. For example, if we have
@@ -755,6 +764,12 @@ mha_varlen_fwd(at::Tensor &q,  // total_q x num_heads x head_size, total_q := \s
 }
 
 void run_mha_bwd(Flash_bwd_params &params, cudaStream_t stream) {
+#ifdef FLASHATTENTION_TABLE1_ONLY
+    TORCH_CHECK(!params.is_bf16, "Table-1-only build supports FP16 only");
+    TORCH_CHECK(params.d == 128, "Table-1-only build supports head dimension 128 only");
+    TORCH_CHECK(params.is_causal, "Table-1-only build supports causal attention only");
+    run_mha_bwd_<cutlass::half_t, 128, true>(params, stream);
+#else
     FP16_SWITCH(!params.is_bf16, [&] {
         HEADDIM_SWITCH(params.d, [&] {
             BOOL_SWITCH(params.is_causal, Is_causal, [&] {
@@ -762,6 +777,7 @@ void run_mha_bwd(Flash_bwd_params &params, cudaStream_t stream) {
             });
         });
     });
+#endif
 }
 
 std::vector<at::Tensor>
@@ -1476,6 +1492,12 @@ mha_fwd_kvcache(at::Tensor &q,                 // batch_size x seqlen_q x num_he
 // ===================== DualKV Training Forward =====================
 
 void run_mha_dualkv_fwd(Flash_fwd_params &params, cudaStream_t stream) {
+#ifdef FLASHATTENTION_TABLE1_ONLY
+    TORCH_CHECK(!params.is_bf16, "Table-1-only build supports FP16 only");
+    TORCH_CHECK(params.d == 128, "Table-1-only build supports head dimension 128 only");
+    TORCH_CHECK(params.is_causal, "Table-1-only build supports causal attention only");
+    run_mha_fwd_dualkv_<cutlass::half_t, 128, true>(params, stream);
+#else
     FP16_SWITCH(!params.is_bf16, [&] {
         HEADDIM_SWITCH(params.d, [&] {
             BOOL_SWITCH(params.is_causal, Is_causal, [&] {
@@ -1483,6 +1505,7 @@ void run_mha_dualkv_fwd(Flash_fwd_params &params, cudaStream_t stream) {
             });
         });
     });
+#endif
 }
 
 std::vector<at::Tensor>
@@ -1616,6 +1639,12 @@ mha_dualkv_varlen_fwd(at::Tensor &q,              // total_q x num_heads x head_
 // ===================== DualKV Training Backward =====================
 
 void run_mha_dualkv_bwd(Flash_bwd_params &params, cudaStream_t stream) {
+#ifdef FLASHATTENTION_TABLE1_ONLY
+    TORCH_CHECK(!params.is_bf16, "Table-1-only build supports FP16 only");
+    TORCH_CHECK(params.d == 128, "Table-1-only build supports head dimension 128 only");
+    TORCH_CHECK(params.is_causal, "Table-1-only build supports causal attention only");
+    run_mha_bwd_dualkv_<cutlass::half_t, 128, true>(params, stream);
+#else
     FP16_SWITCH(!params.is_bf16, [&] {
         HEADDIM_SWITCH(params.d, [&] {
             BOOL_SWITCH(params.is_causal, Is_causal, [&] {
@@ -1623,6 +1652,7 @@ void run_mha_dualkv_bwd(Flash_bwd_params &params, cudaStream_t stream) {
             });
         });
     });
+#endif
 }
 
 std::vector<at::Tensor>

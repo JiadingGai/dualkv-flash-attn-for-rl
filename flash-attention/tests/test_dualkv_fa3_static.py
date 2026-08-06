@@ -237,6 +237,7 @@ class DualKVFA3SourceContractTest(unittest.TestCase):
             "flash-attention/hopper/flash_attn_interface.py",
             "verl/verl/models/transformers/monkey_patch.py",
             "flash-attention/hopper/test_dualkv.py",
+            "experiments/reproduce_table1_h100.py",
         ):
             source = (REPO_ROOT / relative_path).read_text()
             ast.parse(source, filename=relative_path)
@@ -374,6 +375,38 @@ class DualKVFA3SourceContractTest(unittest.TestCase):
             "            cu_seqlens_dec, cu_seqlens_dec,",
             table2,
         )
+
+    def test_h100_table1_script_has_all_four_backend_adapters(self):
+        table1_h100 = (
+            REPO_ROOT / "experiments/reproduce_table1_h100.py"
+        ).read_text()
+        for adapter in (
+            "def bench_fa2(",
+            "def bench_dualkv_fa2(",
+            "def bench_fa3(",
+            "def bench_dualkv_fa3(",
+            "def _bench_standard_fixed(",
+        ):
+            self.assertIn(adapter, table1_h100)
+        self.assertIn(
+            "from flash_attn_interface import flash_attn_func",
+            table1_h100,
+        )
+        self.assertIn(
+            "from flash_attn_interface import flash_attn_dualkv_varlen_func",
+            table1_h100,
+        )
+        self.assertIn('(\"FA3\", bench_fa3)', table1_h100)
+        self.assertIn('(\"DualKV-FA3\", bench_dualkv_fa3)', table1_h100)
+        self.assertIn("if capability[0] < 9:", table1_h100)
+        self.assertIn(
+            "out_dualkv_fa3, out_dualkv_fa2, atol=1e-2, rtol=1e-3",
+            table1_h100,
+        )
+        kernel_test = (
+            REPO_ROOT / "flash-attention/hopper/test_dualkv.py"
+        ).read_text()
+        self.assertIn("output_rtol = 1e-3", kernel_test)
 
     def test_verl_dispatches_dualkv_to_the_selected_backend(self):
         monkey_patch = (

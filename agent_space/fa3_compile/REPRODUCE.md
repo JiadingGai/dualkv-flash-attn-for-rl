@@ -79,7 +79,8 @@ python3 -m py_compile \
   flash-attention/hopper/setup.py \
   flash-attention/hopper/flash_attn_interface.py \
   flash-attention/hopper/test_dualkv.py \
-  flash-attention/tests/test_dualkv_fa3_static.py
+  flash-attention/tests/test_dualkv_fa3_static.py \
+  experiments/reproduce_table1_h100.py
 
 bash -n \
   agent_space/fa3_compile/setup-lima-fa3 \
@@ -88,7 +89,7 @@ bash -n \
   agent_space/fa3_compile/compile-section41-in-container
 ```
 
-Expected result: 13 tests pass, with no Python or shell syntax errors.
+Expected result: 14 tests pass, with no Python or shell syntax errors.
 
 ## 5. Stop the VM
 
@@ -98,4 +99,3 @@ agent_space/fa3_compile/limactl-local stop dualkv-fa3-build
 
 The VM disk, Docker cache, and compilation logs remain available for later
 reruns.
-

@@ -96,17 +96,18 @@ FLASH_ATTENTION_FORCE_BUILD=TRUE pip install -e . --no-build-isolation
 cd ../..
 ```
 
-Verify the interface and run the H100 correctness suite:
+Verify the interface and the H100 Table 1 kernel contract:
 
 ```bash
 python -c "from flash_attn_interface import flash_attn_dualkv_varlen_func; print('DualKV FA3 OK')"
-pytest -q flash-attention/hopper/test_dualkv.py
+pytest -q \
+  flash-attention/hopper/test_dualkv.py::test_table1_prompt_once_kernel_contract_qwen3_fp16
 ```
 
-The H100 suite includes reduced-size kernel contracts for the Table 1
-prompt-once layout and the Table 2 production Split-Q layout, preserving the
-Qwen3-8B `(H=32, H_k=8, d=128)` topology and checking forward, LSE, and all
-five input gradients.
+The recorded H100 validation covers the FP16, head-dimension-128, causal Table
+1 path and checks forward, LSE, and all five input gradients. The source suite
+also contains broader Table 2, BF16, MHA/MQA, irregular variable-length, and
+tile-boundary cases; those remain pending full H100 validation.
 
 The GPU-free mathematical and source-contract checks can be run on any machine:
 
@@ -114,10 +115,10 @@ The GPU-free mathematical and source-contract checks can be run on any machine:
 python -m unittest flash-attention/tests/test_dualkv_fa3_static.py -v
 ```
 
-The development e2e smoke test is
-`experiments/run_qwen3_8b_longreason_dualkv_fa3.sh`. See
-`docs/FA3_EXTENSION.md` for the algorithm, current support contract, and the
-monolithic-kernel roadmap.
+An end-to-end integration smoke entry point is provided in
+`experiments/run_qwen3_8b_longreason_dualkv_fa3.sh`; complete end-to-end FA3
+training validation remains pending. See `docs/FA3_EXTENSION.md` for the
+algorithm, validated support contract, and monolithic-kernel roadmap.
 
 ### (Optional) Prefix Grouper
 
@@ -167,7 +168,7 @@ Isolated DualKV vs FA2 attention kernel timing (fwd + bwd), fp16.
 CUDA_VISIBLE_DEVICES=0 python experiments/reproduce_table1.py
 ```
 
-Expected output (H100-80GB):
+Representative output from the original two-backend script (H100-80GB):
 ```
    N      P |  FA2 fwd  FA2 bwd  FA2 f+b |   DK fwd   DK bwd   DK f+b |   fwd   bwd   f+b
   28   4096 |     49.4    165.8    215.3 |     34.4     98.7    133.1 | 1.44x 1.68x 1.62x
@@ -175,6 +176,25 @@ Expected output (H100-80GB):
   16  32768 |    857.7   2645.8   3503.4 |    174.5    504.9    679.4 | 4.91x 5.24x 5.16x
   28  32768 |   1500.9   4609.0   6109.9 |    259.8    758.4   1018.2 | 5.78x 6.08x 6.00x
   16  65536 |      OOM      OOM      OOM |    454.2   1277.7   1731.8 |   inf   inf   inf
+```
+
+On H100, the supplementary four-way panel compares standard and DualKV
+execution on both FA2 and FA3. The optional Table-1-only FA2 build below
+compiles only FP16, head-dimension-128, causal instantiations; omit
+`DUALKV_TABLE1_ONLY_BUILD` when installing a general-purpose FA2 package.
+
+```bash
+pytest -q \
+  flash-attention/hopper/test_dualkv.py::test_table1_prompt_once_kernel_contract_qwen3_fp16
+
+cd flash-attention
+FLASH_ATTENTION_FORCE_BUILD=TRUE \
+DUALKV_TABLE1_ONLY_BUILD=TRUE \
+TORCH_CUDA_ARCH_LIST=9.0 \
+python -m pip install . --no-build-isolation
+cd ..
+
+CUDA_VISIBLE_DEVICES=0 python experiments/reproduce_table1_h100.py
 ```
 
 ### Table 2: Single-Layer DualKV vs Prefix Grouper vs FA2 (1x H100)
