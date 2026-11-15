@@ -498,6 +498,7 @@ class DataParallelPPOActor(BasePPOActor):
                                 **extra_args,
                                 "dualkv_context": dualkv_ctx,
                                 "dualkv_shared_positions": shared_positions,
+                                "shift_labels": input_ids_rmpad_rolled.unsqueeze(0),
                             },
                         )
 
