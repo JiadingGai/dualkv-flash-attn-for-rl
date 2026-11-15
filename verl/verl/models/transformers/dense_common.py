@@ -28,9 +28,8 @@ class CausalLMOutputForPPO(CausalLMOutputWithPast):
     # The fused kernel never materializes logits, but the first response token of each
     # response in a group needs the distribution at the shared position P-1 indexed by
     # ITS OWN token id. We therefore compute just those few rows explicitly here.
-    # None unless `dualkv_shared_positions` is passed. Assumes SP=1 (see the assert at the
-    # producer site); under SP>1 the packed hidden_states are sequence-sliced and a global
-    # index would be wrong, so DualKV currently requires ulysses_sequence_parallel_size==1.
+    # None unless `dualkv_shared_positions` is passed. Under SP>1, the owner
+    # rank supplies the hidden state for each position before projection.
     shared_logits: Optional[torch.FloatTensor] = None
 
 
@@ -51,11 +50,10 @@ def _dualkv_shared_logits(hidden_states, lm_head_weight, dualkv_shared_positions
     (`slice_input_tensor`: rank r owns `[r*parts : (r+1)*parts]`, `parts = padded_len/SP`).
     A group's shared position P-1 lands on exactly ONE rank, but that group's responses may
     be spread across several ranks — so every rank needs every group's shared hidden state.
-    We map each global position -> (owner_rank, local_index), have each rank project only the
-    shared positions it locally owns, then ALL-GATHER the `num_groups` shared hidden vectors
-    across the SP group so all ranks hold the full set before the LM-head projection. Payload
-    is `num_groups * hidden` (tiny, context-length-independent). Gather hidden (pre-projection,
-    dim=hidden) not logits (dim=vocab) to minimise traffic.
+    Map each global position to (owner_rank, local_index), then copy the local rows
+    into a zero-filled buffer. A SUM all-reduce reconstructs the full set of shared
+    hidden states on each rank before the LM-head projection. The collective moves
+    `num_groups * hidden` elements independent of context length.
 
     Args:
         hidden_states: (1, local_len, hidden) or (local_len, hidden) — the rank's LOCAL shard
@@ -89,19 +87,21 @@ def _dualkv_shared_logits(hidden_states, lm_head_weight, dualkv_shared_positions
     # SP>1: hs is this rank's contiguous slice of length `parts` (== hs.size(0), all shards equal
     # after padding). Map each global position to its owner rank + local index.
     import torch.distributed as dist
+    from torch.distributed.nn.functional import all_reduce
+
     group = get_ulysses_sequence_parallel_group()
     parts = hs.size(0)
     owner = pos // parts                 # (num_groups,) which rank holds each shared position
     local_idx = pos % parts
     rank = dist.get_rank(group)
 
-    # This rank projects ONLY the shared positions it owns; others left as zeros. Since each
-    # position has exactly one owner, summing across ranks (all_reduce) reconstructs the full set.
+    # Copy the owned hidden rows. Each position has exactly one owner.
     mine = (owner == rank)
     shared_hs = hs.new_zeros(num_groups, hidden)
-    if mine.any():
-        shared_hs[mine] = hs.index_select(0, local_idx[mine]).to(shared_hs.dtype)
-    dist.all_reduce(shared_hs, op=dist.ReduceOp.SUM, group=group)  # (num_groups, hidden) on every rank
+    # The empty assignment keeps ranks without prompt-end positions in the backward collective.
+    shared_hs[mine] = hs.index_select(0, local_idx[mine])
+    # Backward sums each rank's copy of the loss gradient at the owning rank.
+    shared_hs = all_reduce(shared_hs, op=dist.ReduceOp.SUM, group=group)
 
     shared_logits = shared_hs.to(lm_head_weight.dtype) @ lm_head_weight.t()  # (num_groups, vocab)
     return (shared_logits / temperature).float()
