@@ -33,7 +33,14 @@ class CausalLMOutputForPPO(CausalLMOutputWithPast):
     shared_logits: Optional[torch.FloatTensor] = None
 
 
-def _dualkv_shared_logits(hidden_states, lm_head_weight, dualkv_shared_positions, temperature):
+def _final_logit_softcapping(config):
+    text_config = getattr(config, "text_config", None) or config
+    return getattr(text_config, "final_logit_softcapping", None)
+
+
+def _dualkv_shared_logits(
+    hidden_states, lm_head_weight, dualkv_shared_positions, temperature, final_logit_softcapping=None
+):
     """Materialize the full logit vector at each group's shared prompt-last position.
 
     The fused LM-head kernels return only per-token log_probs; they never build logits.
@@ -60,12 +67,15 @@ def _dualkv_shared_logits(hidden_states, lm_head_weight, dualkv_shared_positions
         lm_head_weight: (vocab, hidden)
         dualkv_shared_positions: list[int] GLOBAL packed indices of shared prompt-last tokens
         temperature: float, applied to match the fused kernels' logit scaling
+        final_logit_softcapping: optional model output cap, applied before temperature
 
     Returns:
         (num_groups, vocab) float32 logits, or None.
     """
     if dualkv_shared_positions is None:
         return None
+
+    from verl.utils.experimental.torch_functional import scale_ppo_logits
     from verl.utils.ulysses import (
         get_ulysses_sequence_parallel_group,
         get_ulysses_sequence_parallel_world_size,
@@ -82,7 +92,8 @@ def _dualkv_shared_logits(hidden_states, lm_head_weight, dualkv_shared_positions
         # SP=1: hidden_states is the full stream; global positions index it directly.
         shared_hs = hs.index_select(0, pos)  # (num_groups, hidden)
         shared_logits = shared_hs.to(lm_head_weight.dtype) @ lm_head_weight.t()
-        return (shared_logits / temperature).float()
+        scaled_logits, _ = scale_ppo_logits(shared_logits, temperature, final_logit_softcapping)
+        return scaled_logits.float()
 
     # SP>1: hs is this rank's contiguous slice of length `parts` (== hs.size(0), all shards equal
     # after padding). Map each global position to its owner rank + local index.
@@ -104,7 +115,8 @@ def _dualkv_shared_logits(hidden_states, lm_head_weight, dualkv_shared_positions
     shared_hs = all_reduce(shared_hs, op=dist.ReduceOp.SUM, group=group)
 
     shared_logits = shared_hs.to(lm_head_weight.dtype) @ lm_head_weight.t()  # (num_groups, vocab)
-    return (shared_logits / temperature).float()
+    scaled_logits, _ = scale_ppo_logits(shared_logits, temperature, final_logit_softcapping)
+    return scaled_logits.float()
 
 
 def forward_base_model(
@@ -218,7 +230,10 @@ def forward_with_torch_backend(
 
     # DualKV: build the shared prompt-last logit rows BEFORE the fused kernel (which never
     # materializes logits). None unless DualKV passed dualkv_shared_positions.
-    shared_logits = _dualkv_shared_logits(hidden_states, self.lm_head.weight, dualkv_shared_positions, temperature)
+    softcap = _final_logit_softcapping(self.config)
+    shared_logits = _dualkv_shared_logits(
+        hidden_states, self.lm_head.weight, dualkv_shared_positions, temperature, softcap
+    )
 
     fused_linear_for_ppo = FusedLinearForPPO()
     log_probs, entropy = fused_linear_for_ppo.forward(
@@ -226,6 +241,7 @@ def forward_with_torch_backend(
         vocab_weights=self.lm_head.weight,
         input_ids=rolled_labels,
         temperature=temperature,
+        final_logit_softcapping=softcap,
     )
 
     return CausalLMOutputForPPO(
@@ -256,6 +272,27 @@ def forward_with_triton_backend(
     shift_labels: Optional[torch.LongTensor] = None,
     **loss_kwargs,
 ) -> tuple | CausalLMOutputForPPO:
+    if _final_logit_softcapping(self.config) is not None:
+        # The Triton PPO head has no output-cap support. Keep chunking in the Torch head.
+        return forward_with_torch_backend(
+            self,
+            input_ids=input_ids,
+            attention_mask=attention_mask,
+            position_ids=position_ids,
+            past_key_values=past_key_values,
+            inputs_embeds=inputs_embeds,
+            labels=labels,
+            use_cache=use_cache,
+            output_attentions=output_attentions,
+            output_hidden_states=output_hidden_states,
+            return_dict=return_dict,
+            cache_position=cache_position,
+            logits_to_keep=logits_to_keep,
+            temperature=temperature,
+            shift_labels=shift_labels,
+            **loss_kwargs,
+        )
+
     from verl.utils.kernel.linear_cross_entropy import linear_cross_entropy
 
     # DualKV: thread shared-prompt context to the base model (see torch backend above).

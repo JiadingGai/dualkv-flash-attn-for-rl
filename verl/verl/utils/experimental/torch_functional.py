@@ -24,13 +24,23 @@ except ImportError:
     _FLASH_ATTN_CROSS_ENTROPY_AVAILABLE = False
 
 
+def scale_ppo_logits(logits, temperature, final_logit_softcapping):
+    """Apply the model's optional output cap before the sampling temperature."""
+    softcap_tanh = None
+    if final_logit_softcapping is not None:
+        softcap_tanh = torch.tanh(logits / final_logit_softcapping)
+        logits = softcap_tanh * final_logit_softcapping
+    return logits / temperature, softcap_tanh
+
+
 def _fused_linear_for_ppo_fwd(
     hidden_states: torch.FloatTensor,
     vocab_weights: torch.FloatTensor,
     input_ids: torch.LongTensor,
     temperature: float = 1.0,
+    final_logit_softcapping: Optional[float] = None,
 ) -> tuple[torch.FloatTensor, torch.FloatTensor]:
-    logits = (hidden_states @ vocab_weights.t()) / temperature
+    logits, _ = scale_ppo_logits(hidden_states @ vocab_weights.t(), temperature, final_logit_softcapping)
     orig_dtype = logits.dtype
     logits = logits.to(torch.float32)
 
@@ -56,8 +66,11 @@ def _fused_linear_for_ppo_bwd(
     vocab_weights: torch.FloatTensor,
     input_ids: torch.LongTensor,
     temperature: float = 1.0,
+    final_logit_softcapping: Optional[float] = None,
 ) -> tuple[torch.FloatTensor, torch.FloatTensor]:
-    logits = (hidden_states @ vocab_weights.t()) / temperature
+    logits, softcap_tanh = scale_ppo_logits(
+        hidden_states @ vocab_weights.t(), temperature, final_logit_softcapping
+    )
     orig_dtype = logits.dtype
     logits = logits.to(torch.float32)
 
@@ -76,7 +89,10 @@ def _fused_linear_for_ppo_bwd(
         entropy = torch.logsumexp(logits, dim=-1) - torch.sum(probs * logits, dim=-1)
         dlogits += probs * (log_probs + entropy.unsqueeze(-1)) * (-dentropy.unsqueeze(-1))
 
-    dlogits = dlogits.to(orig_dtype) / temperature
+    if softcap_tanh is not None:
+        dlogits = (dlogits * (1 - softcap_tanh.float().square()) / temperature).to(orig_dtype)
+    else:
+        dlogits = dlogits.to(orig_dtype) / temperature
 
     dhidden_states = dlogits @ vocab_weights
     dvocab_weights = dlogits.t() @ hidden_states
@@ -93,6 +109,7 @@ class FusedLinearForPPOFunction(torch.autograd.Function):
         input_ids: torch.LongTensor,
         temperature: float = 1.0,
         chunk_size: int = 512,
+        final_logit_softcapping: Optional[float] = None,
     ) -> tuple[torch.FloatTensor, torch.FloatTensor]:
         ctx.set_materialize_grads(False)
 
@@ -124,6 +141,7 @@ class FusedLinearForPPOFunction(torch.autograd.Function):
                 vocab_weights=vocab_weights,
                 input_ids=input_ids[chunk_start:chunk_end],
                 temperature=temperature,
+                final_logit_softcapping=final_logit_softcapping,
             )
             log_probs[chunk_start:chunk_end] = chunk_log_probs
             entropy[chunk_start:chunk_end] = chunk_entropy
@@ -138,6 +156,7 @@ class FusedLinearForPPOFunction(torch.autograd.Function):
         ctx.orig_ndim = orig_ndim
         ctx.temperature = temperature
         ctx.chunk_size = chunk_size
+        ctx.final_logit_softcapping = final_logit_softcapping
 
         return log_probs, entropy
 
@@ -185,6 +204,7 @@ class FusedLinearForPPOFunction(torch.autograd.Function):
                 vocab_weights=vocab_weights,
                 input_ids=input_ids[chunk_start:chunk_end],
                 temperature=temperature,
+                final_logit_softcapping=ctx.final_logit_softcapping,
             )
 
             if hidden_states.requires_grad:
@@ -203,6 +223,7 @@ class FusedLinearForPPOFunction(torch.autograd.Function):
             None,  # input_ids
             None,  # temperature
             None,  # chunk_size
+            None,  # final_logit_softcapping
         )
 
 
@@ -218,6 +239,7 @@ class FusedLinearForPPO(torch.nn.Module):
         vocab_weights: torch.FloatTensor,
         input_ids: torch.LongTensor,
         temperature: float = 1.0,
+        final_logit_softcapping: Optional[float] = None,
     ) -> tuple[torch.FloatTensor, torch.FloatTensor]:
         input_ids = input_ids.to(torch.int64)
         return FusedLinearForPPOFunction.apply(
@@ -226,4 +248,5 @@ class FusedLinearForPPO(torch.nn.Module):
             input_ids,
             temperature,
             self.chunk_size,
+            final_logit_softcapping,
         )
