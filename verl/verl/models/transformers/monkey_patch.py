@@ -314,9 +314,9 @@ def _make_dualkv_flash_wrapper(original_fn):
         # --- Ulysses pre-attention: gather sequence, scatter heads ---
         if sp_size > 1:
             repeats = max(sp_size // key_states.size(2), 1)
-            if repeats > 1:
-                key_states = key_states.repeat(1, 1, repeats, 1)
-                value_states = value_states.repeat(1, 1, repeats, 1)
+            # Preserve contiguous query-head groups when replicating KV heads.
+            key_states = repeat_kv(key_states, repeats)
+            value_states = repeat_kv(value_states, repeats)
             query_states = gather_seq_scatter_heads(query_states, seq_dim=1, head_dim=2)
             key_states = gather_seq_scatter_heads(key_states, seq_dim=1, head_dim=2)
             value_states = gather_seq_scatter_heads(value_states, seq_dim=1, head_dim=2)
