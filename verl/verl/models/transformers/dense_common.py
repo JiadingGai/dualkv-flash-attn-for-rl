@@ -27,6 +27,38 @@ class CausalLMOutputForPPO(CausalLMOutputWithPast):
     shared_logits: Optional[torch.FloatTensor] = None
 
 
+def _dualkv_shared_logits(hidden_states, lm_head_weight, shared_positions, temperature):
+    """Project the prompt-end hidden rows used to score first response tokens."""
+    if shared_positions is None:
+        return None
+
+    from verl.utils.ulysses import (
+        get_ulysses_sequence_parallel_group,
+        get_ulysses_sequence_parallel_world_size,
+    )
+
+    hs = hidden_states.squeeze(0)
+    positions = torch.as_tensor(shared_positions, device=hs.device, dtype=torch.long)
+    if get_ulysses_sequence_parallel_world_size() == 1:
+        shared_hs = hs.index_select(0, positions)
+    else:
+        import torch.distributed as dist
+        from torch.distributed.nn.functional import all_reduce
+
+        group = get_ulysses_sequence_parallel_group()
+        shard_length = hs.size(0)
+        owner = positions // shard_length
+        local_indices = positions % shard_length
+        mine = owner == dist.get_rank(group)
+        shared_hs = hs.new_zeros(positions.numel(), hs.size(-1))
+        # Keep an autograd edge even when this rank owns no prompt-end rows.
+        shared_hs[mine] = hs.index_select(0, local_indices[mine])
+        # Backward sums the replicated loss gradients into each owned row.
+        shared_hs = all_reduce(shared_hs, op=dist.ReduceOp.SUM, group=group)
+
+    return (shared_hs @ lm_head_weight.t()) / temperature
+
+
 def forward_base_model(
     self,
     input_ids: Optional[torch.LongTensor] = None,
@@ -132,14 +164,7 @@ def forward_with_torch_backend(
         temperature=temperature,
     )
 
-    shared_logits = None
-    if dualkv_shared_positions is not None:
-        hs_flat = hidden_states.squeeze(0)
-        pos = dualkv_shared_positions
-        if not isinstance(pos, torch.Tensor):
-            pos = torch.tensor(pos, device=hs_flat.device, dtype=torch.long)
-        shared_hs = hs_flat[pos]
-        shared_logits = (shared_hs @ self.lm_head.weight.t()) / temperature
+    shared_logits = _dualkv_shared_logits(hidden_states, self.lm_head.weight, dualkv_shared_positions, temperature)
 
     return CausalLMOutputForPPO(
         log_probs=log_probs,
@@ -213,14 +238,7 @@ def forward_with_triton_backend(
         "none",
     )
 
-    shared_logits = None
-    if dualkv_shared_positions is not None:
-        hs_flat = hidden_states.squeeze(0)
-        pos = dualkv_shared_positions
-        if not isinstance(pos, torch.Tensor):
-            pos = torch.tensor(pos, device=hs_flat.device, dtype=torch.long)
-        shared_hs = hs_flat[pos]
-        shared_logits = (shared_hs @ self.lm_head.weight.t()) / temperature
+    shared_logits = _dualkv_shared_logits(hidden_states, self.lm_head.weight, dualkv_shared_positions, temperature)
 
     return CausalLMOutputForPPO(
         log_probs=log_probs,
