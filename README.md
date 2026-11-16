@@ -114,7 +114,12 @@ huggingface-cli download google/gemma-4-31B-it --local-dir ${WORKDIR}/models/gem
 bash experiments/run_gemma4_31b_longreason_dualkv_sp1_50step_mb4.sh   # 2 nodes (16x H100)
 ```
 
-> Known limitation: DualKV + Ulysses SP>1 on Gemma 4 is not yet supported (single-GPU-per-rank `SP=1` only); `mb=8` requires SP>1 and is pending that fix.
+> **Gemma-4 + Ulysses SP:** This branch supports `SP > 1`. Set
+> `actor_rollout_ref.model.use_fused_kernels=True` for DualKV on Gemma-4.
+> [Table 12](https://arxiv.org/html/2605.15422v5#A9.T12) reports Gemma-4-31B GRPO
+> on 8×H200 at 16K (SP=1 and SP=4), 32K (SP=4), and 64K (SP=8).
+> The [16K launcher](experiments/run_gemma4_31b_longreason_dualkv_n16_mb4_3ep_16k.sh)
+> uses SP=1 by default.
 
 ## Repository Structure
 
