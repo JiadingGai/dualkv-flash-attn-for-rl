@@ -1345,40 +1345,29 @@ class FSDPEngineWithLMHead(FSDPEngine):
                     bs = int(cu_seqlens.numel() - 1)
                     uid_list = list(uids) if not isinstance(uids, torch.Tensor) else uids.tolist()
                     prompt_group_sizes = _compute_prompt_group_sizes(uid_list, bs)
-                    # Per-group prompt length P (one shared prompt per uid group). Derive P
-                    # PER ROW from reliable tensors only: P_i = seq_total_i - R_i, where
-                    # seq_total_i is the row's full [P;R] token count (from cu_seqlens) and
-                    # R_i is its response length (response_mask[i].sum()). This avoids threading
-                    # an integer non-tensor ('prompt_len') through DataProto/tensordict chunking,
-                    # which collapses per-row int arrays to a scalar (unlike object-dtype uid).
+                    # Tool observations are attended continuation tokens with zero loss weight.
+                    # Count prompt tokens from the prompt layout, as in no_padding_2_padding.
+                    if prompts.is_nested:
+                        per_row_P = prompts.offsets().diff().tolist()
+                    else:
+                        attention_mask = micro_batch["attention_mask"]
+                        per_row_P = attention_mask[:, : prompts.size(1)].sum(dim=1).tolist()
                     seq_totals = cu_seqlens.diff().tolist()
-                    resp_mask = micro_batch.get("response_mask", None)
-                    assert resp_mask is not None and isinstance(resp_mask, torch.Tensor), (
-                        "DualKV: response_mask (Tensor [bs, resp_len]) required to derive per-row "
-                        f"prompt length; got {type(resp_mask).__name__}."
-                    )
-                    # per-row response token count (non-pad response positions)
-                    resp_lens = resp_mask.reshape(resp_mask.size(0), -1).sum(dim=1).tolist()
-                    assert len(resp_lens) == bs, (
-                        f"DualKV: response_mask has {len(resp_lens)} rows but bs={bs}."
-                    )
-                    per_row_P = [int(seq_totals[i]) - int(resp_lens[i]) for i in range(bs)]
+                    assert len(per_row_P) == bs, f"DualKV: expected {bs} prompt lengths, got {len(per_row_P)}."
                     prompt_lens = []
                     si = 0
                     for gsz in prompt_group_sizes:
                         _P = int(per_row_P[si])  # group members share one prompt; take first row's P
                         assert 0 < _P < int(seq_totals[si]), (
                             f"DualKV: derived prompt_len={_P} out of range for seq_total="
-                            f"{seq_totals[si]} (row {si}); resp_len={resp_lens[si]}."
+                            f"{seq_totals[si]} (row {si})."
                         )
                         # sanity: every row in this shared-prompt group must yield the same P
                         for _j in range(si, si + gsz):
-                            _Pj = int(seq_totals[_j]) - int(resp_lens[_j])
+                            _Pj = int(per_row_P[_j])
                             assert _Pj == _P, (
                                 f"DualKV: rows in uid-group starting at {si} disagree on prompt "
-                                f"length ({_P} vs {_Pj} at row {_j}); shared-prompt assumption "
-                                f"violated. seq_totals={seq_totals[si:si+gsz]} "
-                                f"resp_lens={resp_lens[si:si+gsz]}."
+                                f"length ({_P} vs {_Pj} at row {_j}); shared-prompt assumption violated."
                             )
                         prompt_lens.append(_P)
                         si += gsz
