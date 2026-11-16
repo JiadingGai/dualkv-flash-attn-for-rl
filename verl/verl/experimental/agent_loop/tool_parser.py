@@ -368,7 +368,7 @@ class Gemma4ToolParser(ToolParser):
         self.tool_call_end_token = "<tool_call|>"
         self._stop_token_id = tokenizer.convert_tokens_to_ids("<tool_call|>")
         self.tool_call_regex = regex.compile(r"<\|tool_call>call:(\w+)\{(.*?)\}<tool_call\|>", regex.DOTALL)
-        self.arg_regex = regex.compile(r'(\w+):(?:<\|"\|>(.*?)<\|"\|>|([^,}]*))')
+        self.arg_regex = regex.compile(r'(\w+):(?:<\|"\|>(.*?)<\|"\|>|([^,}]*))', regex.DOTALL)
 
     @property
     def stop_token_ids(self) -> list[int]:
