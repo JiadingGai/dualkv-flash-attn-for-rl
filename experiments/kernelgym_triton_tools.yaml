@@ -1,0 +1,42 @@
+tools:
+  - class_name: experiments.kernelgym_triton.EvaluateKernelTool
+    config:
+      type: native
+      server_url: ${oc.env:KERNELGYM_SERVER_URL}
+    tool_schema:
+      type: function
+      function:
+        name: evaluate_kernel
+        description: Compile, check, and time a submitted Triton implementation.
+        parameters:
+          type: object
+          properties:
+            code:
+              type: string
+              description: Complete Python source for ModelNew, including the Triton kernel and its launch.
+          required: [code]
+  - class_name: experiments.kernelgym_triton.AnalyzeKernelTool
+    config:
+      type: native
+    tool_schema:
+      type: function
+      function:
+        name: analyze_kernel
+        description: Analyze the last submitted kernel for syntax errors and source-level optimization hints.
+        parameters:
+          type: object
+          properties: {}
+  - class_name: experiments.kernelgym_triton.InspectPTXTool
+    config:
+      type: native
+    tool_schema:
+      type: function
+      function:
+        name: inspect_ptx
+        description: Read raw PTX from the first Triton kernel captured during the latest evaluation.
+        parameters:
+          type: object
+          properties:
+            offset:
+              type: integer
+              description: Zero-based character offset in the PTX. Defaults to 0.

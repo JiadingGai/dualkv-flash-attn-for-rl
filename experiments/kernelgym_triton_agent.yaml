@@ -1,0 +1,2 @@
+- name: kernelgym_triton
+  _target_: experiments.kernelgym_triton.KernelGymTritonLoop

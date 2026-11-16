@@ -1,0 +1,85 @@
+diff --git a/kernelgym/toolkit/kernelbench/pipeline.py b/kernelgym/toolkit/kernelbench/pipeline.py
+--- a/kernelgym/toolkit/kernelbench/pipeline.py
++++ b/kernelgym/toolkit/kernelbench/pipeline.py
+@@ -82,6 +82,8 @@
+             model_new = custom_model.cuda(device=device)
+             torch.cuda.synchronize(device=device)
+
++            capture_ptx = is_triton and os.getenv("KERNELGYM_CAPTURE_PTX") == "1"
++            captured_ptx = [] if capture_ptx else None
+             used, matches = detect.detect_triton_usage_for_module(
+                 model_new,
+                 *inputs,
+@@ -89,7 +91,10 @@
+                 steps=1,
+                 use_cuda=True,
+                 return_matches=True,
++                captured_ptx=captured_ptx,
+             )
++            if used and captured_ptx:
++                metadata["triton_ptx"] = captured_ptx[0]
+             metadata["triton_profiler_used"] = used
+             metadata["triton_profiler_matches"] = matches
+             print(f"Triton usage detection result: {used}")
+diff --git a/kernelgym/toolkit/kernelbench/triton_detect.py b/kernelgym/toolkit/kernelbench/triton_detect.py
+--- a/kernelgym/toolkit/kernelbench/triton_detect.py
++++ b/kernelgym/toolkit/kernelbench/triton_detect.py
+@@ -114,7 +114,8 @@
+ class TritonKernelLaunchHook:
+     """上下文管理器：临时 Hook Triton 的可能入口以捕获 kernel 名称。"""
+
+-    def __init__(self):
++    def __init__(self, captured_ptx: Optional[List[str]] = None):
++        self._captured_ptx = captured_ptx
+         self._JITFunction = None
+         self._AutotunedKernel = None
+         self._Autotuner = None
+@@ -188,6 +189,7 @@
+         name_obj_getter: Optional[Callable[[Any], Any]] = None,
+         grid_from_args: bool = False,
+         grid_from_obj: bool = False,
++        capture_ptx: bool = False,
+     ):
+         def _factory(orig):
+             def _patched(obj, *args, **kwargs):
+@@ -202,7 +204,14 @@
+                     self._append_capture(name, grid, name_obj)
+                 except Exception:
+                     pass
+-                return orig(obj, *args, **kwargs)
++                kernel = orig(obj, *args, **kwargs)
++                if capture_ptx and self._captured_ptx is not None and not kwargs.get("warmup"):
++                    with self._lock:
++                        if not self._captured_ptx:
++                            ptx = getattr(kernel, "asm", {}).get("ptx")
++                            if isinstance(ptx, str) and ptx:
++                                self._captured_ptx.append(ptx)
++                return kernel
+             return _patched
+         return _factory
+
+@@ -263,6 +272,7 @@
+             self._patch_method(jf, "launch", wrap_launch)
+             self._patch_method(jf, "run", self._wrap_call_with_grid(
+                 name_obj_getter=lambda o: getattr(o, "fn", o),
++                capture_ptx=True,
+             ))
+
+             # 直接调用: kernel(..., grid=...)
+@@ -447,6 +457,7 @@
+     use_cuda: Optional[bool] = True,
+     return_matches: bool = False,
+     profile_kwargs: Optional[Dict[str, Any]] = None,
++    captured_ptx: Optional[List[str]] = None,
+     **kwargs: Any,
+ ) -> Union[bool, Tuple[bool, List[str]]]:
+     """
+@@ -475,7 +486,7 @@
+             if (use_cuda is None and torch.cuda.is_available()) or (use_cuda is True):
+                 torch.cuda.synchronize()
+
+-        with TritonKernelLaunchHook() as hook:
++        with TritonKernelLaunchHook(captured_ptx) as hook:
+             for _ in range(max(1, int(steps))):
+                 _ = run_callable(*args, **kwargs)
+                 if (use_cuda is None and torch.cuda.is_available()) or (use_cuda is True):
