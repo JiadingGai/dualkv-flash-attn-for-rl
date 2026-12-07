@@ -1,0 +1,297 @@
+DualKV: Shared-Prompt Flash Attention for Efficient
+
+RL Training with Large Rollouts and Long Contexts
+
+Jiading Gai¹*†   Shuai Zhang²*   Xiang Song³†   Bernie Wang²   George Karypis⁴†
+
+¹ Siemens DAI     ² Amazon Web Services     ³ Google     ⁴ University of Minnesota
+
+Paper
+
+DualKV–FA2
+
+Source code
+
+DualKV–FA3
+
+Source code
+
+A
+
+Why RL repeats prompt work
+
+RL training evaluates many responses to one prompt. Standard packing repeats that prompt through every transformer layer, duplicating activations, per-token computation, and prompt self-attention.
+
+Same prompt, different responses
+
+1
+
+P  ·  prompt
+
+R1
+
+2
+
+P  ·  prompt
+
+R2
+
+3
+
+P  ·  prompt
+
+R3
+
+Nμ
+
+copies
+
+Repeated work: norms · projections · attention · MLP
+
+Where DualKV accelerates an RL step
+
+Rollout
+
+Old-policy
+
+log-probs
+
+Reference
+
+log-probs
+
+Policy
+
+update
+
+DAPO omits the reference pass in these experiments.
+
+B
+
+One prompt through the model
+
+Causal masking makes prompt hidden states independent of the response that follows. DualKV processes one prompt per group through the entire model; each response still attends to that prompt and its own history.
+
+Single-prompt packing
+
+P  ·  shared once
+
+R1
+
+R2
+
+R3
+
+Norm
+
+QKV / RoPE
+
+Attention
+
+MLP
+
+Nμ P + Σᵢ Rᵢ   →   P + Σᵢ Rᵢ
+
+8K prompt + four 2K responses: 40K → 16K tokens
+
+Nμ = same-prompt responses in one microbatch group.
+
+C
+
+Two KV regions, one softmax
+
+<b>FA2 implementation.</b> Compute prompt self-attention once. Each response reads shared prompt KV and private response KV directly, with one online-softmax state and the original causal mask.
+
+1   Prompt self-attention
+
+Prompt Q / K / V
+
+Standard causal attention
+
+2   Fused DualKV response attention
+
+Q of response i
+
+Shared prompt KV
+
+Private KV of response i
+
+ONE running softmax state:  m, ℓ, o
+
+Reads two buffers directly; no prompt-KV expansion.
+
+<b>FA3 extension:</b> two attention partitions, combined by an exact softmax merge.
+
+First response-token logits come from the last prompt row.
+
+D
+
+Shared prompt, summed gradients
+
+<b>FA2 implementation.</b> Responses atomically accumulate prompt KV gradients in FP32, followed by one cast. Autograd adds the prompt self-attention contribution. Gradients are equivalent in exact arithmetic.
+
+Response 1
+
+dKₚ, dVₚ
+
+Response 2
+
+dKₚ, dVₚ
+
+Response 3
+
+dKₚ, dVₚ
+
+FP32 atomic accumulation
+
+Cast once
+
+Prompt self-attention
+
+gradient
+
++
+
+Autograd sum
+
+dKₚ = dKₚ(self) + Σᵢ dKₚ(i)
+
+Same sum for dVₚ; private response gradients stay separate.
+
+FA3: private FP32 slices → FP32 reduction → one cast.
+
+E
+
+TL;DR
+
+Share one prompt through the model.<br/>Sum gradients from every response.
+
+3.38×
+
+faster training steps
+
+30B MoE · 16×H100 · DualKV SP1 vs FA2 SP4
+
+7.82×
+
+faster attention vs FA3
+
+Forward + backward · H100 · FP16 · 64K prompt / N=16
+
+F
+
+Kernel & layer efficiency
+
+Up to 7.82× faster attention vs FA3
+
+Forward + backward · H100 SXM 80GB · FP16 · R=2K
+
+Qwen3 GQA · Mean speedup across four runs
+
+0×
+
+1×
+
+2×
+
+4×
+
+6×
+
+8×
+
+P=4K, N=28
+
+1.21×
+
+P=16K, N=28
+
+3.49×
+
+P=32K, N=16
+
+5.30×
+
+P=32K, N=28
+
+6.00×
+
+P=64K, N=16
+
+7.82×
+
+Up to 81% lower peak allocated memory
+
+81% reduction at P=64K, N=16 · FA3 → DualKV-FA3
+
+Decoder layer: 3.30× faster than Prefix Grouper
+
+232.1 → 70.3 ms · peak memory 25.8 → 6.5 GB
+
+PG → DualKV-FA2 · H100 / BF16 · P=8K · mb8 · R=131-2048
+
+G
+
+Faster RL training
+
+LongReason · prompt / response caps: 8K / 2K · 32 rollouts
+
+Policy update
+
+Whole step
+
+Speedup vs FA2 ↑
+
+0×
+
+1×
+
+2×
+
+3×
+
+4×
+
+8B GRPO
+
+both mb4 · 8×H100
+
+1.63×
+
+1.48×
+
+8B GRPO
+
+DK mb8 / FA2 mb4 · 8×H100
+
+≈2.1×
+
+1.64×
+
+8B DAPO
+
+DK mb8 / FA2 mb4 · 8×H100
+
+2.47×
+
+1.82×
+
+30B MoE GRPO
+
+both mb8 · SP1 / SP4 · 16×H100
+
+3.82×
+
+3.38×
+
+Less repeated work → larger feasible microbatches.<br/>MoE also avoids SP communication. Rollout generation is unchanged.
+
+64K Gemma-4-31B + Ulysses SP
+
+8×H200 · SP8 · hybrid global / sliding-window attention
+
+* Equal contribution.  † Work done while at AWS.
+
+Evidence: arXiv:2605.15422v4 + H100 FA3 rebuttal experiments
+
+NeurIPS 2026 · Draft 04 · provisional 60 × 42 in

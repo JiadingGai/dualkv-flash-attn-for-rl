@@ -1,0 +1,54 @@
+{
+  "selected_on": "2026-11-02",
+  "selected_by": "user",
+  "description": "Compact two-pass landscape with Shared-Prompt Flash Attention for RL Training subtitle and GRPO \u00b7 DAPO \u00b7 \u2026 badge at upper right",
+  "file": "outputs/thumbnail/dualkv-thumbnail.png",
+  "variant": {
+    "id": "A2",
+    "name": "Tight landscape with Flash Attention subtitle",
+    "file": "outputs/thumbnail/two-pass-compact/dualkv-thumbnail-two-pass-a-flash-attention.png",
+    "dimensions": [
+      1672,
+      941
+    ],
+    "mode": "RGB",
+    "bytes": 1615608,
+    "sha256": "44b8242db34a6c261121489ee1fac805e3ef0b1c2e23565280d8552bada0279f",
+    "generated_master": "/Users/jiadinggai/.codex/generated_images/01a12e53-e5f2-7200-9a87-cc24ca9bb3f5/exec-edd223f8-61e5-48cb-bdb8-614a5687f830.png",
+    "prompt": "thumbnail/two-pass-compact/prompt-a-flash-attention.txt",
+    "edit_of": "outputs/thumbnail/two-pass-compact/dualkv-thumbnail-two-pass-a-tight-landscape.png"
+  },
+  "tool_mode": "built-in image_gen",
+  "updated_on": "2026-11-02",
+  "previous_variant": {
+    "id": "A",
+    "name": "Tight landscape",
+    "file": "outputs/thumbnail/two-pass-compact/dualkv-thumbnail-two-pass-a-tight-landscape.png",
+    "dimensions": [
+      1672,
+      941
+    ],
+    "mode": "RGB",
+    "bytes": 1586943,
+    "sha256": "03274defe7ff36abf25776c492bd600b419a7184df18772ea3e9d0a725ae6c07",
+    "generated_master": "/Users/jiadinggai/.codex/generated_images/01a12e53-e5f2-7200-9a87-cc24ca9bb3f5/exec-2e42771b-3ca2-471c-9d8d-c7e130d52cee.png",
+    "prompt": "thumbnail/two-pass-compact/prompt-a-tight-landscape.txt"
+  },
+  "revision_requested_by": "user",
+  "status": "approved",
+  "upload": {
+    "file": "outputs/thumbnail/dualkv-thumbnail-upload.png",
+    "description": "Full-bleed 5:4 thumbnail for NeurIPS 2026",
+    "dimensions": [
+      320,
+      256
+    ],
+    "mode": "RGB",
+    "bytes": 101480,
+    "sha256": "987a96df4015b04b61ae4f1dcb07c7dbaa44d1bce6b068f3f83b2d66fefe9564",
+    "approved_on": "2026-11-15",
+    "edit_of": "outputs/thumbnail/two-pass-compact/dualkv-thumbnail-two-pass-a-flash-attention.png",
+    "tool_mode": "built-in image_gen",
+    "prompt": "Use case: scientific-educational. Edit the supplied approved DualKV thumbnail into a full-bleed landscape 5:4 design for the NeurIPS 320\u00d7256 upload. Reflow the existing composition vertically to use the taller frame. Anchor the dark navy \u201cDualKV\u201d wordmark at upper left and keep the small \u201cGRPO \u00b7 DAPO \u00b7 \u2026\u201d badge. Keep the exact subtitle \u201cShared-Prompt Flash Attention for RL Training\u201d on one or two lines. Keep the two equal panels side by side with titles \u201cForward\u201d and \u201cBackward\u201d. Preserve the labels verbatim: \u201cShared prompt\u201d, \u201cResponses\u201d, \u201cShared prompt gradients\u201d. Preserve the diagrams' meanings and palette. Forward: one horizontal blue token strip on the left fans out via three arrows into three separate orange, green, and purple token strips on the right. Backward: the three orange, green, and purple response strips on the right each point LEFT into a single \u03a3 node, whose only outgoing arrow points LEFT to the shared blue prompt-gradient strip. All arrowheads must point in their described directions. Keep crisp readable navy labels at thumbnail size, including the sigma. Keep the approved pale blue gradient and rounded cards. The pale blue background must run all the way to every edge and corner. No white letterbox bands, frames, or borders. Use the added vertical space for a compact header and taller, comfortably spaced diagram panels. Inset all artwork from edges by about 4% to allow precise 5:4 safe cropping if needed. Add no further text, marks, or decorations."
+  }
+}

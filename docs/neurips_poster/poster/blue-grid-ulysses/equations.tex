@@ -1,0 +1,163 @@
+\documentclass[border=1bp,multi=posterformula]{standalone}
+\usepackage{amsmath,lmodern,xcolor,hyperref}
+
+\definecolor{posterink}{HTML}{102C3C}
+\definecolor{posterblue}{HTML}{007FA8}
+\definecolor{postermuted}{HTML}{526572}
+\newenvironment{posterformula}{}{}
+% Each named destination identifies one cropped equation for build_poster.py.
+\newcommand{\formula}[3]{%
+  \begin{posterformula}%
+  \hypertarget{#1}{}%
+  \color{posterink}\fontsize{#2bp}{#2bp}\selectfont
+  \(\displaystyle #3\)%
+  \end{posterformula}%
+}
+\newcommand{\loss}{\mathcal{L}}
+\newcommand{\diff}{\mathrm{d}}
+\newcommand{\accum}{\mathrel{+{=}}}
+\newlength{\algorithmindent}
+\newcommand{\algorithmline}[1]{%
+    \text{\color{postermuted}\fontsize{13bp}{13bp}\ttfamily\selectfont #1}%
+}
+\newcommand{\algorithmkeyword}[1]{\text{\fontencoding{OT1}\bfseries\selectfont #1}}
+\newcommand{\algorithmindentation}[1]{\hspace{#1\algorithmindent}}
+
+\begin{document}
+
+% A: prompt packing
+\formula{packing}{24}{
+  NP + \sum_i R_i \longrightarrow P + \sum_i R_i
+}
+
+% B: baseline, two forward calls, and shared gradient (paper Eqs. 2–4 and 6)
+\formula{baseline-attention}{19}{
+  O^{(i)} = \mathcal{A}(Q^{(i)},K^{(i)},V^{(i)})
+  = \operatorname{softmax}\!\left(
+    \frac{Q^{(i)}(K^{(i)})^{\top}}{\sqrt{d}} + M
+  \right)V^{(i)}
+}
+\formula{prompt-attention}{20}{
+  O_P = \mathcal{A}(Q_P,K_P,V_P)
+}
+\formula{response-attention}{19}{
+  O_{R_i}^{(i)} = \mathcal{A}\!\left(
+    Q_{R_i}^{(i)}, [K_P; K_{R_i}^{(i)}], [V_P; V_{R_i}^{(i)}]
+  \right)
+}
+\formula{prompt-gradient}{25}{
+  \frac{\partial\loss}{\partial K_P}
+  = \left(\frac{\partial\loss}{\partial K_P}\right)_{\text{Call 1}}
+  + \sum_{i=1}^{N}
+    \left(\frac{\partial\loss}{\partial K_P}\right)_{\text{Call 2}}^{(i)}
+}
+
+% C: baseline FA2 loop and the DualKV changes (paper Section 3.1)
+\formula{prompt-tile-condition}{17}{n < n_c}
+\formula{response-tile-condition}{17}{n \ge n_c}
+\formula{prompt-tile-offset}{17}{j_0 = n B_N}
+\formula{response-tile-offset}{17}{j_0 = P + (n - n_c) B_N}
+\formula{prompt-tile-count}{17}{n_c = \lceil P/B_N \rceil}
+\formula{kv-tile-width}{17}{\color{postermuted}B_N}
+\formula{fa2-forward-summary}{19}{
+  \begin{aligned}
+    &\text{Initialize per query row}\quad
+      (m,\ell,\mathbf{o})\gets(-\infty,0,\mathbf{0})\\
+    &\text{For each eligible tile of contiguous KV, in reverse}\\
+    &\quad\text{Load }K_n,V_n\ \to\ \text{score and mask}\ \to\
+      \text{update }(m,\ell,\mathbf{o})\\
+    &\text{Write }O=\mathbf{o}/\ell\quad
+      \text{and save }\mathrm{LSE}=m+\log\ell
+  \end{aligned}
+}
+\formula{tile-carry}{19}{\text{Carry }(m,\ell,\mathbf{o})}
+% Indent every loop-body line by the width of four monospaced spaces.
+\formula{dualkv-forward-algorithm}{19}{%
+    \settowidth{\algorithmindent}{\texttt{\space\space\space\space}}
+    \renewcommand{\arraystretch}{1.02}
+    \begin{array}{@{}r@{\hspace{14bp}}l@{}}
+        \algorithmline{1} & \algorithmkeyword{Initialize}\ \text{per query row}\quad
+            (m,\ell,\mathbf{o})\gets(-\infty,0,\mathbf{0})\\
+        \algorithmline{2} & \algorithmkeyword{for}\ \text{each eligible KV tile }n
+            \text{ in reverse }\algorithmkeyword{do}\\
+        \algorithmline{3} & \algorithmindentation{1}
+            \textcolor{posterblue}{\algorithmkeyword{Load}}\hspace{9bp}
+            \text{Select KV buffer and }j_0\text{. Bounds-check loads.}\\
+        \algorithmline{4} & \algorithmindentation{1}
+            \algorithmkeyword{Score}\hspace{9bp}
+            s_k\gets\mathbf{q}^{\top}\mathbf{K}_{\mathrm{tile}}[k]/\sqrt{d}\\
+        \algorithmline{5} & \algorithmindentation{1}
+            \textcolor{posterblue}{\algorithmkeyword{Mask}}\hspace{9bp}
+            s_k\gets-\infty\ \text{if padded or }j_0+k>P+r\\
+        \algorithmline{6} & \algorithmindentation{1}
+            \algorithmkeyword{Update}\ \text{the running }(m,\ell,\mathbf{o})\\
+        \algorithmline{7} & \algorithmkeyword{end for}\\
+        \algorithmline{8} & \algorithmkeyword{Write}\ O=\mathbf{o}/\ell\quad
+            \text{and save }\mathrm{LSE}=m+\log\ell
+    \end{array}
+}
+
+\formula{softmax-shifted-weight}{19}{\color{postermuted}e^{s-m}}
+
+% G: Ulysses shapes and the shared hidden state (paper Appendix J)
+\formula{sequence-shard}{22}{(T/S) \times H}
+\formula{head-shard}{22}{T \times (H/S)}
+\formula{shared-hidden}{21}{
+  \tilde{h}_g =
+    \sum_r \mathbf{1}[r = \operatorname{owner}(g)]\,
+      h_{\operatorname{local}(g)}^{(r)}
+}
+
+% D: DualKV Call 2 backward (paper Section 3.2, Algorithms 1--2).
+% Scratch is zeroed before the parallel grid. The final cast is a separate
+% launch after the main kernel, before autograd adds Call 1's contribution.
+\formula{dualkv-backward-outputs}{21}{
+  \diff Q^{(i)},\qquad \diff K_P,\ \diff V_P,\qquad
+  \diff K_{R_i}^{(i)},\ \diff V_{R_i}^{(i)}
+}
+\formula{dualkv-backward-algorithm}{19}{%
+    \settowidth{\algorithmindent}{\texttt{\space\space\space\space}}
+    \renewcommand{\arraystretch}{0.97}
+    \begin{array}{@{}r@{\hspace{14bp}}l@{}}
+        \algorithmline{1} & \algorithmkeyword{FA2 prep}\quad
+            \delta=\operatorname{rowsum}(\diff O\odot O),\quad \diff Q_{\mathrm{acc}}\gets0\\
+        \algorithmline{2} & \textcolor{posterblue}{
+            \algorithmkeyword{Zero}\ \text{shared FP32 scratch }\diff K_{c,\mathrm{acc}},\diff V_{c,\mathrm{acc}}}\\
+        \algorithmline{3} & \algorithmkeyword{parallel for}\
+            \text{KV tile }n,\ \text{response }i,\ \text{head }h\ \algorithmkeyword{do}\\
+        \algorithmline{4} & \algorithmindentation{1}\textcolor{posterblue}{
+            \algorithmkeyword{Select}\ \text{shared/private KV and logical key start }j_0}\\
+        \algorithmline{5} & \algorithmindentation{1}\mathrm{acc}_{\diff K},\mathrm{acc}_{\diff V}\gets0\ \text{(FP32)}\\
+        \algorithmline{6} & \algorithmindentation{1}
+            \algorithmkeyword{for}\ \text{each eligible query tile }m\ \algorithmkeyword{do}\\
+        \algorithmline{7} & \algorithmindentation{2}
+            \text{Score }s_k\quad
+            \textcolor{posterblue}{\algorithmkeyword{Mask}\hspace{9bp}
+              s_k\gets-\infty\ \text{if }k\ge\mathrm{valid\_k}\ \text{or }j_0+k>P+r}\\
+        \algorithmline{8} & \algorithmindentation{2}
+            \algorithmkeyword{Recompute}\quad w_k\gets\exp(s_k-\mathrm{LSE}_r)\\
+        \algorithmline{9} & \algorithmindentation{2}
+            \text{Accumulate }\mathrm{acc}_{\diff K},\mathrm{acc}_{\diff V};\quad\operatorname{atomicAdd}(\diff Q_{\mathrm{acc}}^{(i)}[m],\Delta Q)\\
+        \algorithmline{10} & \algorithmindentation{1}\algorithmkeyword{end for}\\
+        \algorithmline{11} & \algorithmindentation{1}\textcolor{posterblue}{
+            \algorithmkeyword{Shared tile}\ \to\ \operatorname{atomicAdd}((\diff K_{c,\mathrm{acc}},\diff V_{c,\mathrm{acc}}),(\mathrm{acc}_{\diff K},\mathrm{acc}_{\diff V}))}\\
+        \algorithmline{12} & \algorithmindentation{1}
+            \algorithmkeyword{Private tile}\ \to\ \text{cast and store }\mathrm{acc}_{\diff K},\mathrm{acc}_{\diff V}\text{ in response }i\\
+        \algorithmline{13} & \algorithmkeyword{end for}
+    \end{array}
+}
+\formula{dualkv-backward-prompt-cast}{19}{
+    \color{posterblue}\algorithmkeyword{Prompt KV cast}\ \text{(separate CUDA kernel)}\quad
+    (\diff K_P,\diff V_P)\gets\operatorname{cast}(\diff K_{c,\mathrm{acc}},\diff V_{c,\mathrm{acc}})
+}
+\formula{dualkv-backward-legend}{19}{
+  \begin{aligned}
+    &\mathrm{acc}_{\diff K},\mathrm{acc}_{\diff V}:\text{ block-local FP32.}\quad
+      \Delta Q:\text{ contribution from KV tile }n\text{ to }\diff Q\text{ for query tile }m.\\
+    &\diff Q_{\mathrm{acc}}:\text{ per-response FP32.}\quad
+      \diff K_{c,\mathrm{acc}},\diff V_{c,\mathrm{acc}}:\text{ shared FP32.}\quad
+      \mathrm{valid\_k}:\text{ valid key count.}
+  \end{aligned}
+}
+
+\end{document}

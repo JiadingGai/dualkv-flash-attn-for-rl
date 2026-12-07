@@ -1,0 +1,65 @@
+{
+  "created": "2026-11-02",
+  "tool_mode": "built-in image_gen",
+  "reference": "outputs/thumbnail/rl-training-samples/dualkv-thumbnail-rl-03-two-pass.png",
+  "reference_sha256": "8cf73aff25a541211bab9dd489cc6bd6f64ce650e73a23ccf66a837fe6cb0e84",
+  "variants": [
+    {
+      "id": "A",
+      "name": "Tight landscape",
+      "file": "outputs/thumbnail/two-pass-compact/dualkv-thumbnail-two-pass-a-tight-landscape.png",
+      "dimensions": [
+        1672,
+        941
+      ],
+      "mode": "RGB",
+      "bytes": 1586943,
+      "sha256": "03274defe7ff36abf25776c492bd600b419a7184df18772ea3e9d0a725ae6c07",
+      "generated_master": "/Users/jiadinggai/.codex/generated_images/01a12e53-e5f2-7200-9a87-cc24ca9bb3f5/exec-2e42771b-3ca2-471c-9d8d-c7e130d52cee.png",
+      "prompt": "thumbnail/two-pass-compact/prompt-a-tight-landscape.txt"
+    },
+    {
+      "id": "B",
+      "name": "Compact card",
+      "file": "outputs/thumbnail/two-pass-compact/dualkv-thumbnail-two-pass-b-compact-card.png",
+      "dimensions": [
+        1448,
+        1086
+      ],
+      "mode": "RGB",
+      "bytes": 1595586,
+      "sha256": "4d5ee03e0935058ba8bc978d3133978ba14dca6c18501fe58b0dfd2e8ad2d7a1",
+      "generated_master": "/Users/jiadinggai/.codex/generated_images/01a12e53-e5f2-7200-9a87-cc24ca9bb3f5/exec-958bbb09-ffdd-4e13-ba84-f44781edaab6.png",
+      "prompt": "thumbnail/two-pass-compact/prompt-b-compact-card.txt"
+    },
+    {
+      "id": "C",
+      "name": "Stacked passes",
+      "file": "outputs/thumbnail/two-pass-compact/dualkv-thumbnail-two-pass-c-stacked-passes.png",
+      "dimensions": [
+        1448,
+        1086
+      ],
+      "mode": "RGB",
+      "bytes": 1573997,
+      "sha256": "a024c11855601266295bc564b2ff0be2ad1741e40e22aef2fc76a86e50b2cdf7",
+      "generated_master": "/Users/jiadinggai/.codex/generated_images/01a12e53-e5f2-7200-9a87-cc24ca9bb3f5/exec-1f3e0e0e-604d-47f0-afa9-07d0e1fe63e3.png",
+      "prompt": "thumbnail/two-pass-compact/prompt-c-stacked-passes.txt"
+    },
+    {
+      "id": "A2",
+      "name": "Tight landscape with Flash Attention subtitle",
+      "file": "outputs/thumbnail/two-pass-compact/dualkv-thumbnail-two-pass-a-flash-attention.png",
+      "dimensions": [
+        1672,
+        941
+      ],
+      "mode": "RGB",
+      "bytes": 1615608,
+      "sha256": "44b8242db34a6c261121489ee1fac805e3ef0b1c2e23565280d8552bada0279f",
+      "generated_master": "/Users/jiadinggai/.codex/generated_images/01a12e53-e5f2-7200-9a87-cc24ca9bb3f5/exec-edd223f8-61e5-48cb-bdb8-614a5687f830.png",
+      "prompt": "thumbnail/two-pass-compact/prompt-a-flash-attention.txt",
+      "edit_of": "outputs/thumbnail/two-pass-compact/dualkv-thumbnail-two-pass-a-tight-landscape.png"
+    }
+  ]
+}

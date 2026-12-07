@@ -1,0 +1,307 @@
+DualKV: Shared-Prompt Flash Attention for Efficient RL Training with Large Rollouts and Long Contexts
+
+Jiading Gai¹*†   Shuai Zhang²*   Xiang Song³†   Bernie Wang⁴†   George Karypis⁴˒⁵†
+
+¹ Siemens     ² Amazon Web Services     ³ Google     ⁴ NTT DATA AIVista     ⁵ University of Minnesota
+
+* Equal contribution.   † Work done while at AWS.
+
+Shared prompts in RL training
+
+GRPO and DAPO train on multiple responses to each prompt. Standard packing repeats that prompt through every transformer layer.
+
+Standard packing
+
+1
+
+P  ·  prompt
+
+R1
+
+2
+
+P  ·  prompt
+
+R2
+
+3
+
+P  ·  prompt
+
+R3
+
+<font color="#C82326">Repeated work:</font> prompt norms, projections, self-attention, and MLP computation, across log-probability passes and policy updates.
+
+<font color="#C82326">Insight:</font> Causal masking makes prompt representations independent of subsequent responses. Process the prompt once and reuse it across the model.
+
+One prompt through the model
+
+P  ·  shared once
+
+R1
+
+R2
+
+R3
+
+Norm
+
+QKV / RoPE
+
+Attention
+
+MLP
+
+NµP + ΣᵢRᵢ  →  P + ΣᵢRᵢ
+
+8K prompt + four 2K responses: 40K → 16K tokens
+
+Nµ: same-prompt responses within one microbatch group.
+
+Paper
+
+DualKV–FA2
+
+Source code
+
+DualKV–FA3
+
+Source code
+
+Two KV regions, one softmax
+
+<font color="#C82326">Forward (FA2):</font> Compute prompt self-attention once. Each response reads shared prompt KV and its private KV directly, with causal masking and one running softmax.
+
+1. Prompt self-attention
+
+Prompt Q / K / V
+
+Standard causal attention
+
+2. Fused response attention
+
+Q of
+
+response i
+
+Shared prompt KV
+
+Private response KV
+
+One softmax state:  m, ℓ, o
+
+<font color="#C82326">No KV expansion:</font> shared prompt KV stays in one buffer.
+
+Shared prompt, summed gradients
+
+<font color="#C82326">Backward (FA2):</font> response contributions accumulate in FP32. Autograd adds the prompt self-attention gradient.
+
+Response 1
+
+dKₚ, dVₚ
+
+Response 2
+
+dKₚ, dVₚ
+
+Response 3
+
+dKₚ, dVₚ
+
+FP32 atomic accumulation
+
+Cast once
+
+Prompt self-attention
+
+gradient
+
++
+
+Autograd sum
+
+dKₚ = dKₚ(self) + ΣᵢdKₚ(i)
+
+<font color="#C82326">FA3 extension:</font> exact softmax merge of two attention partitions; private FP32 gradient slices reduced before one cast.
+
+Results: kernels and RL training
+
+<font color="#C82326">DualKV–FA3 vs FA3.</font> Isolated attention forward + backward; shared prompts reduce both computation and memory.
+
+Attention speedup
+
+0
+
+2
+
+4
+
+6
+
+8
+
+1.21×
+
+4K
+
+N=28
+
+3.49×
+
+16K
+
+N=28
+
+5.30×
+
+32K
+
+N=16
+
+6.00×
+
+32K
+
+N=28
+
+7.82×
+
+64K
+
+N=16
+
+Memory reduction
+
+0%
+
+20%
+
+40%
+
+60%
+
+80%
+
+100%
+
+36%
+
+4K
+
+N=28
+
+72%
+
+16K
+
+N=28
+
+77%
+
+32K
+
+N=16
+
+78%
+
+32K
+
+N=28
+
+81%
+
+64K
+
+N=16
+
+H100 SXM 80GB · FP16 · R=2K · H=32, Hkv=8, d=128.<br/>Four-run mean speedups; peak allocated memory; equal response lengths.<br/>P (x-axis): prompt length; N: same-prompt responses.
+
+Faster RL training
+
+LongReason · 8K / 2K prompt / response caps · 32 rollouts
+
+Policy-update speedup
+
+0
+
+1
+
+2
+
+3
+
+4
+
+1.63×
+
+GRPO
+
+mb4
+
+2.09×
+
+GRPO
+
+mb8
+
+2.47×
+
+DAPO
+
+mb8
+
+3.82×
+
+MoE
+
+mb8
+
+Whole-step speedup
+
+0
+
+1
+
+2
+
+3
+
+4
+
+1.48×
+
+GRPO
+
+mb4
+
+1.66×
+
+GRPO
+
+mb8
+
+1.82×
+
+DAPO
+
+mb8
+
+3.38×
+
+MoE
+
+mb8
+
+DualKV–FA2 vs FA2. 8B: 8×H100; FA2 mb4 vs DualKV mb4/mb8.<br/>30B MoE: 16×H100; both mb8; DualKV SP1 vs FA2 SP4.<br/>Rollout generation is unchanged.
+
+<font color="#C82326">At 30B MoE scale:</font> 3.82× faster policy updates;<br/>3.38× faster complete training steps.
+
+Hybrid attention at 64K context
+
+Gemma-4-31B · 8×H200 · Ulysses SP8. Global / sliding-window attention with head dimensions 512 / 256.
+
+NeurIPS 2026 · Atlanta
+
+jiading.gai@siemens.com
+
+140 × 90 cm · FA3-style alternate

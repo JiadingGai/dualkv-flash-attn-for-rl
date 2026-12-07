@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "created": "2026-11-02",
+  "generator": "built-in image_gen",
+  "prompt_file": "prompt-v1.txt",
+  "output_file": "../outputs/thumbnail/dualkv-thumbnail-v1.png",
+  "width": 1672,
+  "height": 941,
+  "mode": "RGB",
+  "bytes": 1506821,
+  "sha256": "04ce848a541fb8a40c33075799cad8cfbaac8d8731fe0eeec05cc00f36746b8b",
+  "original_generated_file": "/Users/jiadinggai/.codex/generated_images/01a12e53-e5f2-7200-9a87-cc24ca9bb3f5/exec-34853583-5695-4183-b1e7-f6b08ab91214.png",
+  "branch": "neurips2026_camera_ready",
+  "notes": [
+    "Unmodified generated master copied into project.",
+    "No poster source or export was changed.",
+    "Conference upload limits have not been validated in the author portal."
+  ]
+}

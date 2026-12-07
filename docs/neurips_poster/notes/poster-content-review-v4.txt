@@ -1,0 +1,330 @@
+DUALKV POSTER — THOROUGH PAPER REVIEW AND SEVEN-PANEL CONTENT PLAN
+Reviewed 2026-10-11. Discussion draft; not final poster copy.
+
+SOURCE AND SCOPE
+
+Latest arXiv checked: https://arxiv.org/abs/2605.15422
+Latest version: v4, 2026-08-07.
+Review covers the released PDF, active LaTeX source, proofs, algorithms,
+experiments, appendices, and released result figures. Disabled LaTeX material
+is excluded from evidence. This is a paper/source audit, not a reproduction
+of the experiments or an implementation audit.
+
+Canonical project:
+/Users/jiadinggai/dev/DualKV_Neurips2026/camera-ready/docs/neurips_poster/
+Released source:
+references/paper/arxiv-v4-source/main.tex
+All line references below are to that main.tex snapshot.
+
+DESIGN AND STORY
+
+Keep the user's seven blocks: A/B above C/D across the left two columns;
+E/F/G stacked in the right column. Keep the TFLA-inspired title band,
+white background, thin blue dividers, and Paper/Code QR codes.
+
+The contribution has three connected parts:
+1. Deduplicate prompt computation throughout the model.
+2. Read physically shared prompt KV without expanding it per response.
+3. Accumulate every response's gradient into that shared computation graph.
+
+Suggested titles:
+A. Why RL repeats prompt work
+B. One prompt through the whole model
+C. Two KV regions, one attention distribution
+D. Shared prompt, summed gradients
+E. TL;DR
+F. Faster RL training
+G. Kernel & layer efficiency
+
+Suggested allocation, to test when artwork is drafted:
+- Left columns: roughly 40% height for A/B, 60% for C/D.
+- Right column: roughly 15% E, 50% F, 35% G.
+- About 400–500 words total, excluding axes, labels, title, and references.
+- One primary visual per panel. Use only two main equations: token packing
+  in B and shared-gradient summation in D.
+- Consistent semantics: blue prompt, distinct response colors, gray
+  redundant work; forward and backward diagrams reuse the same objects.
+
+A — WHY RL REPEATS PROMPT WORK
+
+Question answered: Where is the avoidable work?
+
+Draft text:
+"RL training evaluates multiple responses to the same prompt. Standard
+packing repeats that prompt through every transformer layer, duplicating
+activations, per-token computation, and prompt self-attention."
+
+Primary visual:
+Three or four [P,R_i] rows, with the same blue P repeated and distinct R_i
+colors. Highlight the N_mu−1 redundant prompt copies. Under the rows, show
+Norm → QKV → Attention → MLP to identify the scope of repeated computation.
+
+Small training-phase strip:
+Rollout generation → old-policy log-probs → reference log-probs → policy update.
+Highlight the three training passes DualKV accelerates. Rollout generation
+is outside this change; DAPO omits the reference pass in these experiments.
+
+Keep off the panel: GRPO objective derivation, long RL taxonomy, and a broad
+claim that prefix sharing itself is new. Existing inference prefix sharing
+and training-oriented Prefix Grouper must be acknowledged accurately.
+
+Evidence: lines 123–142; related work 622–630.
+
+B — ONE PROMPT THROUGH THE WHOLE MODEL
+
+Question answered: Why can the prompt computation be shared?
+
+Draft text:
+"Causal masking makes the prompt's hidden states independent of which
+response follows. DualKV stores and processes one prompt per group through
+the whole model. Each response still attends independently to that prompt
+and to its own history."
+
+Primary visual:
+Turn A's repeated rows into one blue prompt block plus separate response
+blocks; show this smaller packed representation passing through a full
+transformer layer.
+
+Main equation, allowing variable response lengths:
+N_mu P + sum_i R_i  →  P + sum_i R_i.
+
+Define N_mu as the number of same-prompt responses sharing computation in
+one microbatch group, not the global rollout count. Under sequence
+parallelism the group can be distributed across ranks.
+
+Illustrative example, not a runtime claim:
+P=8K, R=2K, N_mu=4 gives 40K → 16K processed tokens (2.5× reduction).
+
+One implementation line:
+"Group same-prompt responses; preserve positions, masks, and loss weights."
+Multiple prompt groups are handled independently, with variable lengths.
+
+Important distinction: response-to-prompt score products remain necessary
+because response queries differ. Do not show these products computed once
+for all responses. Sharing is recomputed at current parameters for each
+evaluation, not a persistent cache across optimizer steps.
+
+Evidence: lines 144–186; prompt-invariance proof 680–696; microbatch scope 440.
+
+C — TWO KV REGIONS, ONE ATTENTION DISTRIBUTION
+
+Question answered: Why does deduplicated packing need a new kernel?
+
+Draft text:
+"Compute prompt self-attention once. For each response, the DualKV kernel
+reads shared prompt KV and private response KV directly, carrying one
+online-softmax state across both regions. Logical positions preserve the
+original causal attention pattern."
+
+Primary visual:
+- Small upper path: prompt Q → standard causal prompt attention.
+- Large main path: response-i Q reads [shared prompt KV] and
+  [private response-i KV] inside one response-kernel boundary.
+- Label one running softmax state (m, ell, o) across the two regions.
+- Small mask inset: prompt rectangle plus own-response causal triangle;
+  no attention to other responses. Label this the global causal example.
+
+Why a new kernel, one sentence:
+"Standard FA2 would require expanding shared KV into per-response buffers."
+Qualify this to the standard FA2 interface/benchmark path, not every
+conceivable use or extension of FlashAttention.
+
+Optional integration inset:
+Every response's first token is predicted from the same final prompt row.
+An ordinary shift over concatenated [P,R1,R2,...] would be wrong at response
+boundaries. This detail can go in oral discussion if the diagram is crowded.
+
+Do not show separately normalized prompt and response attention outputs
+being added. Do not label the entire attention layer "one kernel launch":
+there is a prompt-attention call plus the fused response-attention call.
+Avoid mandating a traversal order: source prose describes prompt-first,
+but the pseudocode iterates tiles in reverse; shared normalization is the
+essential invariant.
+
+Evidence: lines 169–175, 215–237, 242–268; forward algorithm 1317–1346.
+
+D — SHARED PROMPT, SUMMED GRADIENTS
+
+Question answered: How does physical sharing preserve training gradients?
+
+Draft text:
+"Different responses produce different prompt-gradient contributions.
+DualKV sums shared KV gradients in FP32 and casts once. Autograd adds the
+prompt self-attention contribution, preserving the full training gradient."
+
+Main equation:
+dK_P = dK_P(self) + sum_i dK_P(response i), and likewise for dV_P.
+
+Primary visual, showing two separate aggregation levels:
+Response branches → FP32 shared accumulator → final cast → autograd sum.
+Prompt self-attention gradient joins at the autograd sum, not inside the
+response kernel. Private response dK/dV use disjoint output regions.
+
+Correctness caption:
+"Equivalent attention and parameter gradients in exact arithmetic."
+Optional numerical evidence: FP16 kernel gradients checked against FA2 with
+atol=rtol=1e−3. This is not a claim of bitwise equality.
+
+Useful oral explanation:
+Identical forward prompt values do not imply identical branch gradients.
+For fixed forward activations, each local backward operation is linear in
+its incoming gradient, so the shared graph can receive their sum.
+Response-only loss does not make prompt gradients zero: later computations
+depend on prompt activations.
+
+Do not reproduce the full backward algorithm or equivalence proof here.
+Theorem scope is fixed inputs/parameters and correctly preserved loss
+weights, positions, and masks. It does not prove identical optimization
+trajectories after arbitrary changes to minibatch composition or order.
+
+Evidence: lines 179–184, 270–337, 742–847, 949–971.
+
+E — TL;DR
+
+Draft text:
+"Compute the shared prompt once per layer. Read one shared KV buffer.
+Backpropagate every response's contribution. Accelerate RL training."
+
+Use this as the entry point for a reader starting at the upper right.
+No separate abstract or repeated method equations. If one result is placed
+here, use the training-step headline, with its scope printed immediately:
+"3.38× faster training steps — 30B MoE, 16×H100; DualKV SP1 vs FA2 SP4."
+The 3.82× number is policy-update speedup, not whole-step speedup.
+
+F — FASTER RL TRAINING
+
+Question answered: Does the method matter at full-training scale?
+
+Proposed main visual: compact paired policy-update / total-step speedups,
+all explicitly relative to the FA2 configuration in the comparison label.
+
+Workload                      Comparison                  Update     Step
+Qwen3-8B GRPO, 8×H100          both mb4                     1.63×      1.48×
+Qwen3-8B GRPO, 8×H100          DualKV mb8 vs FA2 mb4        about2.1×  1.64×
+Qwen3-8B DAPO, 8×H100          DualKV mb8 vs FA2 mb4        2.47×      1.82×
+Qwen3-30B-A3B GRPO,16×H100     both mb8; DK SP1/FA2 SP4     3.82×      3.38×
+
+For the first artwork, retain all four rows only if labels remain readable;
+otherwise remove the second GRPO row and use a "larger microbatch" note.
+Matched-mb4 GRPO establishes benefit without the microbatch change. The
+mb8 rows show additional memory-enabled benefit. The MoE comparison includes
+avoided SP communication; it is not an isolated kernel comparison.
+
+Scope: LongReason, prompt/response caps 8K/2K, rollout N=32; 8B runs about
+25 steps, MoE means over29 steps. FA2 mb8 OOMs in 8B, and FA2 SP2 OOMs in MoE.
+SP4 is the minimum tested feasible MoE baseline. These OOM results support
+the system story without ambiguous training-memory GB values.
+
+Visible capability strip for latest-v4 contribution:
+"DualKV + Ulysses SP: Gemma-4-31B at64K on8×H200; hybrid global/sliding-window
+attention." Can add SP8 and head dimensions512/256 if legible.
+This is feasibility/composability evidence, not an FA2 speedup benchmark.
+Paper reports three epochs, not merely three steps, for these Gemma runs.
+
+Training-quality wording: "Similar observed training trajectories" with
+the short-run scope. Do not claim a convergence guarantee or identical
+validation accuracy. Keep full reward curves for supplementary discussion
+unless panel space permits one sufficiently large plot.
+
+Evidence: lines 426–549; Table3/4; DAPO Table11 lines1154–1194;
+Gemma lines569–620 and Table5.
+
+G — KERNEL & LAYER EFFICIENCY
+
+Question answered: What supports the kernel and whole-layer contributions?
+
+Recommended primary visual: three bars for one decoder layer, measured on
+H100, at P=8K, microbatch8, variable R sampled uniformly from131–2048:
+FA2             245.4ms
+Prefix Grouper  232.1ms
+DualKV           70.3ms
+
+Caption: single Qwen3-8B decoder layer, forward+backward, BF16, H100-80GB.
+Result: DualKV3.30× faster than PG,3.49× faster than FA2 at this configuration.
+Small memory comparison if room: PG25.8GB → DualKV6.5GB (74.8% lower).
+This includes framework padding/expansion and full-layer costs; do not
+describe it as a pure kernel benchmark or a universal PG result.
+
+Separate kernel callout, visually labeled with its different setup:
+"Attention fwd+bwd:5.48× faster;86% lower reported peak memory."
+A100, FP16, P=32K, R=2K, N=16, H32/H_k8/d128; Table1.
+FA2 combined2883.4ms versus DualKV525.8ms.
+
+If space is tight, use the layer chart as the main evidence and the kernel
+numbers as two compact badges with their scope. Avoid two tiny dense plots.
+Do not draw the original kernel sweep as a fixed-N curve: N changes from28
+to16 across prompt lengths. At P64K,N16 the baseline OOMs; show that as
+feasibility, not an infinite speedup.
+
+Evidence: lines346–397,1224–1280; Table1 and Table12.
+
+MANUSCRIPT ITEMS TO RECONCILE BEFORE FINAL POSTER FIGURES
+
+These findings do not invalidate the method. They affect how we select,
+label, or redraw evidence. The final poster can proceed with scoped,
+consistent claims while raw logs are checked later.
+
+1. Active GRPO figure/table timing mismatch.
+   longreason_step_breakdown_vertical.pdf shows totals1028/1065/693/621s
+   for FA2/FA3/DKmb4/DKmb8, with1.66× for DKmb8.
+   Table3 shows1017/1067/687/622s, with1.64×.
+   The active1x4 figure has update means520/569/319/247s (about2.10×),
+   whereas prose/caption says2.09×. Older518/318/248s values occur only
+   inside disabled LaTeX. Use about2.1× for the overview and Table3 values
+   for total-step comparisons; reconcile logs/windows before a new stacked
+   phase chart. Do not combine means from one source with ratios from another.
+
+2. Training memory metric conflict.
+   8B table/prose reports106/81/93GB on80GB H100s. Prose invokes
+   oversubscription, while the table footnote calls these allocator
+   reservations with physical use within80GB. MoE reports103/92GB under a
+   similar footnote. Raw metric definitions and logs need checking.
+   Do not use these as physical HBM measurements on the poster. Kernel/layer
+   memory values and specific feasible/OOM comparisons are better candidates.
+
+3. OOM prose overgeneralizes.
+   Both kernel and PG comparison prose say FA2/PG OOM at>=32K, but their
+   tables contain successful32K runs. State the exact configuration tested.
+
+4. Accuracy/equivalence scope.
+   Short trajectories support observed behavior, not convergence guarantees.
+   MoE validation at step28 is0.774 vs0.802. The pipeline proof sums at fixed
+   parameters; it does not cover arbitrary optimizer-update order changes.
+   Prompt invariance also assumes matching positions/masks and appropriate
+   deterministic/tokenwise computation; the proof does not analyze independent
+   dropout masks or token-coupled capacity decisions. This is a review
+   qualification, not a separately stated limitation in the manuscript.
+
+5. Theoretical efficiency arithmetic.
+   Lines1008–1011 give N(P+R)^2/[P^2+NR(P+R)], then claim6.1× for
+   N16,P32K,R2K. The displayed expression evaluates8.76×.
+   Do not repeat the associated "90% of theoretical" claim. The exact
+   token-count equation and measured timings are independently usable.
+   The token ratio is a per-token-work reduction, not a universal full-model
+   speedup ceiling when attention and communication costs also change.
+
+6. Other claims to keep out of poster headlines.
+   - MFU lacks a sufficiently clear executed-vs-baseline FLOP denominator.
+   - Memory-scaling FA2 curves are projections; label them if reused.
+   - Memory still grows with response tokens; not independent of microbatch.
+   - PG "2–4× across all configurations" overstates the table: some rows
+     give1.26× and1.40×. Use the selected row's numbers.
+   - GSM8K Table10 rho values disagree with stated N8,R256,P1K–3K.
+   - Removing DAPO's reference phase explains changes in whole-step timing,
+     not by itself a larger policy-update-only speedup.
+
+WHAT TO RESERVE FOR THE ORAL WALKTHROUGH
+
+- Why first-response-token log-probs use the shared final prompt row.
+- Repack before Ulysses slicing; attention all-to-alls wrap the same kernel.
+- The small shared-row collective for first-token logits under SP.
+- Two independent partial-tile boundaries; GQA; variable response lengths.
+- Fixed-activation backward linearity and the complete equivalence proof.
+- Single shared prefix per group; arbitrary prefix trees are future work.
+- Detailed FA3 comparison, short-prompt experiments, and all benchmark sweeps.
+
+NEXT DRAFTING STEP
+
+Draft A–D around four linked diagrams first. Then build F from consistent
+table values and G from the scoped layer/kernel evidence. Keep the full
+review here for claim checks; it is not intended to appear on the poster.

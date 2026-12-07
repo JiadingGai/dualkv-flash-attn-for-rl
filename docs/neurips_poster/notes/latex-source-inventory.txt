@@ -1,0 +1,92 @@
+DualKV arXiv v4 — LaTeX source review
+Checked: 2026-10-11
+
+RELEASE VERIFICATION
+
+https://arxiv.org/abs/2605.15422 still identifies v4 (2026-08-07) as the latest.
+Exact source downloaded from https://arxiv.org/src/2605.15422v4.
+Archive SHA-256:
+b411073154cf88067e920473145af179c20189f36314abc2692e13fe05d34e63
+
+Project snapshot: references/paper/arxiv-v4-source/
+Original archive: references/paper/dualkv-arxiv-v4-source.tar.gz
+File hashes and provenance: references/paper/arxiv-v4-source-manifest.json
+
+The downloaded main.tex, refs.bib, neurips_2026.sty, and all 11 figure PDFs
+are byte-for-byte identical to the existing local copy at:
+/Users/jiadinggai/dev/DualKV_Neurips2026/dualkv-flash-attn-for-rl/docs/arxiv_paper/working/v4/
+Only arXiv's 00README.json build configuration differs among bundled files.
+The local provenance text describing v4 as unreleased is stale. No existing
+paper source or provenance files were modified during this inspection.
+
+SOURCE FORMAT
+
+- One main.tex: article class and neurips_2026 preprint style.
+- Editable equations, tables, algorithm/algpseudocode pseudocode, refs.bib.
+- All 11 included plots are one-page Matplotlib PDF exports. They contain
+  vector/text artwork and no embedded raster image objects in the inspected
+  page resources. Matplotlib producer version: 3.10.9.
+- No TikZ/PGFPlots method diagrams or plot-generation scripts in the arXiv bundle.
+- The arXiv build metadata selects pdflatex. main.tex uses BibTeX (plainnat,
+  refs.bib); preserve the bibliography source when adapting content.
+
+MAP TO THE 2x2 + 3x1 POSTER
+
+Problem / Core idea:
+  main.tex 129-185: sec:dualkv-packing; eq:std-packing;
+  eq:dualkv-packing; eq:dkp-accumulation.
+  main.tex 849-871: tab:complexity.
+  main.tex 1016 onward: eq:rho and tab:scenarios.
+  Draw original before/after packing and full-model pipeline diagrams.
+
+Forward:
+  main.tex 259-268: sec:kernel-forward.
+  main.tex 1317: alg:dualkv-forward.
+  Draw prompt self-attention once and response attention over shared/private KV.
+
+Backward:
+  main.tex 270-337: sec:kernel-backward; alg:dualkv-backward;
+  alg:dualkv-bwd-convert.
+  main.tex 182: eq:dkp-accumulation, the whole-model shared-gradient sum.
+  Include the prompt self-attention term plus response contributions.
+
+Training results:
+  main.tex 426-508: sec:e2e-longreason; active tab:e2e-longreason at line 492.
+  figures/longreason_step_breakdown_vertical.pdf
+  figures/longreason_step_breakdown.pdf
+  figures/longreason_comparison_1x4.pdf
+  figures/dapo_longreason_comparison_1x4.pdf
+  main.tex 511-549: sec:e2e-moe-multinode; tab:e2e-moe-multinode.
+  figures/moe_multinode_comparison.pdf
+  figures/moe_multinode_step_breakdown.pdf
+  figures/moe_multinode_accuracy.pdf
+  Prefer concise phase/speedup plots adapted to the poster. Distinguish matched
+  microbatch, larger microbatch, and SP1-vs-SP4 comparisons in captions.
+
+Kernel speed and memory:
+  main.tex 353-373: tab:benchmark-fwdbwd (editable measured values).
+  main.tex 984 onward: tab:kernel-mem (analytical accounting).
+  No kernel-speed plot asset in the bundle; redraw from the measured table.
+
+Optional context scaling / broader support:
+  figures/memory_scaling_law.pdf; its FA2 curves are projections, not measurements.
+  main.tex 569-619: tab:dualkv-sp-gemma4 (Gemma 64K / sequence parallelism).
+
+EXTRACTION CAUTIONS
+
+- Two bundled PDFs are legacy figures referenced inside an inactive \iffalse
+  block:
+  dualkv_vs_fa2_comparison.pdf and dualkv_vs_fa2_mb4_comparison.pdf.
+- An old table also has label tab:e2e-longreason inside that inactive block.
+  Extract the active table, not the first matching label.
+- tab:framework-mem is inactive pending revision; do not promote it as evidence.
+- Separate predicted memory curves from measured memory.
+- Keep existing project-brief caveats about memory, OOM wording, MFU definitions,
+  and convergence claims when selecting content for the poster.
+
+NEXT AUTHORING STEP
+
+Use this pinned source for equations and benchmark values. Draw the packing,
+forward, and backward diagrams specifically for the chosen TFLA-style poster.
+Existing vector plot PDFs are useful references, while their small multipanel
+labels should be redesigned for poster reading distance.

@@ -1,0 +1,12 @@
+Use case: precise-object-edit.
+Edit input image 1, the DualKV RL-training thumbnail. Preserve the exact upper title area, typography, pastel color palette, soft dimensional style, 16:9 landscape size and clean white/pale-blue background. Improve only the lower diagram to make the learning loop technically unambiguous.
+
+Redesign lower 55% with this very simple structure:
+LEFT: a single light rounded card labeled "Training batch". Inside the card, show one blue horizontal prompt-token strip and three shorter coral, mint and lavender response-token strips, visually grouped as data. A small label "Shared prompt" above the blue strip. These are input tokens, never updated by the training loop.
+CENTER: an attractive navy-outlined rectangular tile labeled "Policy". One neutral arrow from the ENTIRE training-batch card points to the policy tile, not to any individual token row.
+RIGHT: a compact light rounded "Loss" tile at upper-right and a "Backward" tile directly below it. The Policy tile sends a rightward arrow to Loss labeled "Forward". Loss sends a downward arrow to Backward.
+RETURN: a graceful navy arrow runs from Backward left along the bottom and turns upward directly into the POLICY tile, labeled "Update weights". This return arrow MUST stop at the Policy tile; it must NOT point into the training-batch card or any token strip.
+All arrows and labels have clear spacing. The loop is Policy -> Loss -> Backward -> Policy and explicitly updates model weights, not inputs. Do not put additional connections between individual response strips, or between responses and blue prompt. The blue prompt appears exactly once in the batch. No extra decorative stars.
+Keep top text exactly: "DualKV", "Flash Attention for RL Training", "GRPO · DAPO".
+Bottom text exactly: "Training batch", "Shared prompt", "Policy", "Forward", "Loss", "Backward", "Update weights".
+No other text, no metrics, no generation speed claims, no watermark. One polished complete thumbnail, not a collage.

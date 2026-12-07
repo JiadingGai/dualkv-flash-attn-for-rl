@@ -1,0 +1,93 @@
+DualKV NeurIPS 2026 — working brief
+Updated: 2026-10-11
+
+USER DIRECTION
+
+- Jiading Gai carries the dagger marker: work done while at AWS.
+- Jiading Gai current poster affiliation: Siemens DAI (author-supplied update).
+- Prepare the DualKV poster, presentation, and supporting conference material.
+- Follow the visual style of the Tiled Flash Linear Attention NeurIPS 2025 poster.
+- Current working layout: a 2x2 block across the left two columns plus three
+  stacked panels in the right column, under a full-width title band.
+- Include QR codes, as in the reference.
+- Use the latest arXiv paper. The verified snapshot is v4, dated 2026-08-07.
+- Consult NeurIPS 2026 requirements first; use 2025 as provisional guidance.
+
+DESIGN PROPOSAL TO REFINE
+
+Blue title band, white background, thin blue dividers, three equal-width columns.
+The left two columns read across rows:
+  Top-left: Problem — repeated prompt computation.
+  Top-middle: Core idea — shared-prompt packing and full-model savings.
+  Bottom-left: Forward — shared prompt KV plus private response KV.
+  Bottom-middle: Backward — shared-gradient accumulation and exactness.
+Right column:
+  TL;DR / training results / kernel speed and memory.
+The TL;DR should be short; training results receive the largest right-side panel.
+
+Put two QR codes in the upper-right title band, labeled Paper and Code.
+Proposed targets are listed below. Final scan testing remains to be done.
+
+CONTENT PRIORITIES
+
+- One prompt is shared by multiple responses during RL training.
+- Token packing changes from N(P+R) to P+NR.
+- Define N as responses sharing a prompt within one microbatch group.
+- Sharing reduces work across norms, projections, attention, and MLPs.
+- Forward has two calls: prompt self-attention once, then fused response
+  attention over shared prompt KV and private response KV with joint softmax.
+- Backward includes both response contributions and prompt self-attention.
+- State mathematical equivalence without claiming bitwise identity.
+- Distinguish kernel, policy-update, and total-step speedups.
+- Label microbatch and sequence-parallel settings directly beside results.
+
+PROPOSED EVIDENCE (v4; final figure selection remains open)
+
+Qwen3-8B GRPO, 8xH100:
+  1.63x policy-update speedup with matched microbatch 4.
+  2.09x policy-update speedup with DualKV microbatch 8 vs FA2 microbatch 4.
+Qwen3-30B-A3B, 16xH100:
+  3.82x policy-update and 3.38x total-step speedup.
+  DualKV SP1 vs FA2 SP4, the minimum feasible FA2 baseline configuration.
+Kernel benchmark, A100, P=32K, N=16, R=2K:
+  5.48x forward+backward speedup and 86% peak-memory reduction.
+
+Do not use ambiguous MFU or H100 memory figures without resolving definitions.
+Do not claim convergence guarantees from the paper's short training runs.
+The paper's prose about baseline OOM at >=32K conflicts with a successful 32K
+table entry; avoid that blanket OOM statement.
+
+OPEN DECISIONS
+
+- Draft 01 is implemented in ReportLab/Python; editable source is in poster/.
+- Final physical dimensions and print/digital export specifications.
+- Final wording, figure selection, result emphasis, and presentation length.
+- Institution logo assets, QR size, final contact information and footer.
+
+SOURCES
+
+Latest paper landing page / proposed Paper QR:
+https://arxiv.org/abs/2605.15422
+Verified version:
+https://arxiv.org/abs/2605.15422v4
+Code / proposed Code QR:
+https://github.com/amazon-science/dualkv-flash-attn-for-rl
+
+Chosen design reference — Tiled Flash Linear Attention:
+https://neurips.cc/virtual/2025/poster/117208
+https://neurips.cc/media/PosterPDFs/NeurIPS%202025/117208.png?t=1762765144.401396
+No editable NeurIPS poster source or poster-specific reuse license was verified.
+Use the visual style as a reference and author DualKV's own content and figures.
+The author's website links an earlier ICLR workshop poster; use the conference
+image above when referring to the selected NeurIPS poster.
+
+NeurIPS guidance:
+https://neurips.cc/Conferences/2026/PosterInstructions
+https://neurips.cc/Conferences/2026/MainTrackHandbook
+https://neurips.cc/Conferences/2025/PosterInstructions
+https://wiki.eventhosts.cc/en/reference/posteruploads
+
+As checked in this conversation, 2026 venue-specific poster specifications
+were not yet published. Recheck before sizing and printing. The 2025 San Diego
+main-conference board was 96 inches wide x 48 inches high; workshop/Mexico City
+requirements differed. Do not treat 2025 dimensions as confirmed 2026 rules.

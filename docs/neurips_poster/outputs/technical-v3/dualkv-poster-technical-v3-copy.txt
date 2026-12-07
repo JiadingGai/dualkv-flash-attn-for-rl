@@ -1,0 +1,299 @@
+DualKV: Shared-Prompt Flash Attention for Efficient RL Training with Large Rollouts and Long Contexts
+
+Jiading Gai¹*†   Shuai Zhang²*   Xiang Song³†   Bernie Wang⁴†   George Karypis⁴˒⁵†
+
+¹ Siemens     ² Amazon Web Services     ³ Google     ⁴ NTT DATA AIVista     ⁵ University of Minnesota
+
+* Equal contribution.   † Work done while at AWS.
+
+Share the prompt once
+
+GRPO and DAPO train on multiple responses per prompt. Standard packing repeats prompt activations and computation at every layer.
+
+FA2: repeated prompts
+
+1
+
+P
+
+R1
+
+2
+
+P
+
+R2
+
+3
+
+P
+
+R3
+
+DualKV: one shared prompt
+
+P
+
+R1
+
+R2
+
+R3
+
+Norm
+
+QKV / RoPE
+
+Attention
+
+MLP
+
+Token reduction
+
+ρ =
+
+N<sub>µ</sub>P + Σ<sub>i</sub>R<sub>i</sub>
+
+P + Σ<sub>i</sub>R<sub>i</sub>
+
+Nµ: same-prompt responses in one microbatch group.
+
+P=8K, Nµ=4, R=2K: 40K → 16K tokens (2.5×).
+
+DualKV + Ulysses SP
+
+<font color="#C82326">Pack before sharding.</font> Partition the deduplicated tokens; preserve position IDs and loss alignment.
+
+Sequence shard
+
+T/S tokens · H heads
+
+DualKV kernel unchanged
+
+T tokens · H/S heads
+
+all-to-all
+
+inverse exchange
+
+T: padded packed length; H: query heads; S: SP degree.
+
+First response tokens may live on other ranks.
+
+h<sub>g</sub> = AllReduce<sub>sum</sub>(1[r=owner(g)] h<sub>g</sub><super>(r)</super>)
+
+Only group g’s owner contributes its last prompt hidden row. Every rank uses it for first-token log-probabilities.
+
+Extra shared-row payload: one vector/group, independent of context.
+
+Gemma-4-31B · 64K · SP8 · 8×H200
+
+Global d512 / SWA d256 · N=16 · 78.9 GB/GPU peak allocated
+
+Separate first-token log-prob parity: max|Δ|=0 (SP1/2/4/8).
+
+DualKV–FA2: fused forward
+
+Call 1 computes prompt self-attention once. Call 2 processes all responses using shared prompt KV and private response KV.
+
+Response call: physical buffers
+
+Qᵢ
+
+Kₚ, Vₚ: one copy
+
+Kᵢ, Vᵢ: private
+
+No response index on prompt KV.
+
+Per response query tile Q
+
+m,l,o = -inf,0,0
+
+for n in reversed(valid_tiles(i)):
+
+  K,V = select_buffer(n,i)
+
+  S = mask(Q @ K.T / sqrt(d))
+
+  m,l,o = online_update(m,l,o,S,V)
+
+O = o / l
+
+LSE = m + log(l)
+
+Carry (m, ℓ, o) across both buffers.
+
+Full causal attention: response row r
+
+Kₚ: 0…P−1
+
+Kᵢ: 0…r
+
+Kᵢ: >r
+
+masked
+
+Kⱼ, j≠i
+
+excluded
+
+Mask each buffer’s partial tail; nP = ceil(P / BN).
+
+DualKV–FA2: backward kernel
+
+Shared tile: Nµ concurrent writers. Private tile: one response owner.
+
+KV-gradient path · gK/gV and AK/AV are FP32 · cast = input dtype
+
+D = rowsum(dO * O); zero_fp32(AK, AV)
+
+parallel (n,i,h):             # KV tile, response, head
+
+  K,V = select_KV(n,i,h); gK,gV = 0
+
+  for Q,dO,LSE,D in causal_query_tiles(i,n):
+
+    Pi = exp(mask(Q @ K.T / sqrt(d)) - LSE)
+
+    dS = Pi * (dO @ V.T - D)
+
+    gK += dS.T @ Q / sqrt(d); gV += Pi.T @ dO
+
+  if n < nP: atomicAdd(AK[n,h],gK); atomicAdd(AV[n,h],gV)
+
+  else:      store_private(i,n-nP,h,cast(gK),cast(gV))
+
+after kernel: dKp_resp,dVp_resp = cast(AK),cast(AV)
+
+dK<sub>P</sub> = dK<sub>P</sub><super>self</super> + Σ<sub>i</sub>dK<sub>P</sub><super>(i)</super>   (same for dV<sub>P</sub>)
+
+The shared response sum is cast once after all blocks finish; autograd adds the prompt self-attention contribution. The dQ scratch/conversion path follows FA2 and is omitted above.
+
+DualKV–FA3: partition, merge, FP32 reduction
+
+Same Q, two output/LSE pairs: prompt (O<sub>c</sub>, L<sub>c</sub>), causal response (O<sub>r</sub>, L<sub>r</sub>).
+
+L = logaddexp(L<sub>c</sub>, L<sub>r</sub>),   O = e<super>L<sub>c</sub>−L</super>O<sub>c</sub> + e<super>L<sub>r</sub>−L</super>O<sub>r</sub>
+
+Kernel and training results
+
+DualKV–FA3 vs FA3
+
+H100 SXM 80GB · FP16 · fwd + bwd · R=2K
+
+P / Nµ
+
+Speedup
+
+Memory ↓
+
+0×
+
+1×
+
+2×
+
+4×
+
+6×
+
+8×
+
+4K / 28
+
+1.21×
+
+36%
+
+16K / 28
+
+3.49×
+
+72%
+
+32K / 16
+
+5.30×
+
+77%
+
+32K / 28
+
+6.00×
+
+78%
+
+64K / 16
+
+7.82×
+
+81%
+
+Five warmups, ten timings/phase; four-run mean speedups.<br/>Peak allocated memory; equal response lengths.<br/>H=32, Hkv=8, d=128. P: prompt length.
+
+DualKV–FA2 vs FA2: RL training
+
+Policy update
+
+Whole step
+
+Speedup ↑
+
+0×
+
+1×
+
+2×
+
+3×
+
+4×
+
+8B GRPO · mb4
+
+8×H100 · both mb4
+
+1.63×
+
+1.48×
+
+8B GRPO · mb8
+
+8×H100 · FA2 mb4
+
+2.09×
+
+1.66×
+
+8B DAPO · mb8
+
+8×H100 · FA2 mb4
+
+2.47×
+
+1.82×
+
+30B MoE · mb8
+
+16×H100 · SP1 / SP4
+
+3.82×
+
+3.38×
+
+LongReason · 8K / 2K caps · 32 rollouts. MoE: both mb8;<br/>DualKV SP1 vs FA2 SP4. Rollout generation is unchanged.
+
+Paper
+
+DualKV–FA2
+
+Source code
+
+DualKV–FA3
+
+Source code
+
+NeurIPS 2026 · Atlanta · technical version 3
+
+140 × 90 cm · jiading.gai@siemens.com

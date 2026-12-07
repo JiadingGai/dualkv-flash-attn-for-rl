@@ -1,0 +1,97 @@
+{
+  "layout": "FA3-inspired open three-column poster",
+  "canvas_cm": [
+    140,
+    90
+  ],
+  "design_reference": "https://neurips.cc/media/PosterPDFs/NeurIPS%202024/93328.png?t=1733852252.1040823",
+  "paper_source": "docs/arxiv_paper/working/v4/main.tex",
+  "camera_ready_commit": "eb7313b",
+  "kernel": [
+    {
+      "P": 4096,
+      "N": 28,
+      "speedup": 1.21,
+      "memory_reduction_percent": 36
+    },
+    {
+      "P": 16384,
+      "N": 28,
+      "speedup": 3.49,
+      "memory_reduction_percent": 72
+    },
+    {
+      "P": 32768,
+      "N": 16,
+      "speedup": 5.3,
+      "memory_reduction_percent": 77
+    },
+    {
+      "P": 32768,
+      "N": 28,
+      "speedup": 6.0,
+      "memory_reduction_percent": 78
+    },
+    {
+      "P": 65536,
+      "N": 16,
+      "speedup": 7.82,
+      "memory_reduction_percent": 81
+    }
+  ],
+  "training": [
+    {
+      "name": "8B GRPO",
+      "label": [
+        "GRPO",
+        "mb4"
+      ],
+      "update": 1.63,
+      "step": 1.48,
+      "scope": "8 H100; both mb4"
+    },
+    {
+      "name": "8B GRPO",
+      "label": [
+        "GRPO",
+        "mb8"
+      ],
+      "update": 2.09,
+      "step": 1.66,
+      "scope": "8 H100; DualKV mb8, FA2 mb4"
+    },
+    {
+      "name": "8B DAPO",
+      "label": [
+        "DAPO",
+        "mb8"
+      ],
+      "update": 2.47,
+      "step": 1.82,
+      "scope": "8 H100; DualKV mb8, FA2 mb4"
+    },
+    {
+      "name": "30B MoE GRPO",
+      "label": [
+        "MoE",
+        "mb8"
+      ],
+      "update": 3.82,
+      "step": 3.38,
+      "scope": "16 H100; both mb8; DualKV SP1, FA2 SP4"
+    }
+  ],
+  "qr": {
+    "paper": "https://arxiv.org/abs/2605.15422",
+    "dualkv_fa2_source": "https://github.com/amazon-science/dualkv-flash-attn-for-rl",
+    "dualkv_fa3_source": "https://github.com/JiadingGai/dualkv-flash-attn-for-rl/tree/fa3_devel"
+  },
+  "notes": [
+    "Kernel plots use DualKV-FA3; end-to-end training uses DualKV-FA2.",
+    "Kernel speedups are averages of per-run ratios, not ratios of displayed mean times.",
+    "GRPO whole-step speedup at mb8 is 1.66x, matching the camera-ready Table 3.",
+    "Gemma-4 64K result demonstrates feasibility, not comparative speedup.",
+    "Author affiliations and AWS dagger attribution match the camera-ready paper.",
+    "Poster diagrams and charts are original vector drawings; no reference-poster graphics are copied."
+  ]
+}

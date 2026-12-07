@@ -1,0 +1,119 @@
+{
+  "source": "https://arxiv.org/abs/2605.15422v4",
+  "canvas_inches": [
+    60,
+    42
+  ],
+  "status": "draft04; print dimensions provisional",
+  "training_speedups": [
+    {
+      "workload": "8B GRPO",
+      "scope": "both mb4 \u00b7 8\u00d7H100",
+      "update": 1.63,
+      "step": 1.48,
+      "update_display": "1.63\u00d7"
+    },
+    {
+      "workload": "8B GRPO",
+      "scope": "DK mb8 / FA2 mb4 \u00b7 8\u00d7H100",
+      "update": 2.09,
+      "step": 1.64,
+      "update_display": "\u22482.1\u00d7"
+    },
+    {
+      "workload": "8B DAPO",
+      "scope": "DK mb8 / FA2 mb4 \u00b7 8\u00d7H100",
+      "update": 2.47,
+      "step": 1.82,
+      "update_display": "2.47\u00d7"
+    },
+    {
+      "workload": "30B MoE GRPO",
+      "scope": "both mb8 \u00b7 SP1 / SP4 \u00b7 16\u00d7H100",
+      "update": 3.82,
+      "step": 3.38,
+      "update_display": "3.82\u00d7"
+    }
+  ],
+  "layer": {
+    "gpu": "H100",
+    "dtype": "BF16",
+    "prompt": 8192,
+    "microbatch": 8,
+    "response_range": [
+      131,
+      2048
+    ],
+    "FA2_ms": 245.4,
+    "PrefixGrouper_ms": 232.1,
+    "DualKV_ms": 70.3,
+    "PG_peak_GB": 25.8,
+    "DualKV_peak_GB": 6.5
+  },
+  "kernel": {
+    "gpu": "H100 SXM 80GB",
+    "dtype": "FP16",
+    "response": 2048,
+    "response_lengths": "equal",
+    "query_heads": 32,
+    "kv_heads": 8,
+    "head_dim": 128,
+    "baseline": "FA3",
+    "method": "DualKV-FA3",
+    "metric": "forward + backward; sum of separately measured phase medians",
+    "aggregation": "mean of per-run speedup ratios across four independent benchmark invocations",
+    "warmups_per_phase": 5,
+    "measurements_per_phase": 10,
+    "independent_runs": 4,
+    "memory_metric": "torch.cuda.max_memory_allocated",
+    "rows": [
+      {
+        "prompt": 4096,
+        "N": 28,
+        "speedup": 1.21,
+        "memory_reduction_percent": 36
+      },
+      {
+        "prompt": 16384,
+        "N": 28,
+        "speedup": 3.49,
+        "memory_reduction_percent": 72
+      },
+      {
+        "prompt": 32768,
+        "N": 16,
+        "speedup": 5.3,
+        "memory_reduction_percent": 77
+      },
+      {
+        "prompt": 32768,
+        "N": 28,
+        "speedup": 6.0,
+        "memory_reduction_percent": 78
+      },
+      {
+        "prompt": 65536,
+        "N": 16,
+        "speedup": 7.82,
+        "memory_reduction_percent": 81
+      }
+    ],
+    "source": "../../rebuttal/shared_experiments.md; completed H100 FA3 panel",
+    "logs": "../../dualkv-flash-attn-for-rl/agent_space/runpod_h100_artifacts/522a210-cu128-torch290-sm90/table1_extension_4x/run_0{1,2,3,4}.log"
+  },
+  "qr": {
+    "paper": "https://arxiv.org/abs/2605.15422",
+    "code": "https://github.com/amazon-science/dualkv-flash-attn-for-rl",
+    "fa3_code": "https://github.com/JiadingGai/dualkv-flash-attn-for-rl/tree/fa3_devel"
+  },
+  "notes": [
+    "GRPO update printed approximately2.1x because active figure and prose use slightly different means.",
+    "Whole-step GRPO ratios use Table3; MoE includes SP1 versus SP4.",
+    "Ambiguous H100 training-memory and MFU figures intentionally omitted.",
+    "Gemma capability is feasibility evidence, not a comparative speedup.",
+    "FA3 results are isolated kernel measurements, not end-to-end DualKV-FA3 training.",
+    "FA3 speedups are mean per-run ratios: the 64K result rounds to 7.82x; ratio of mean latencies rounds to 7.81x.",
+    "C and D show the FA2 implementation, with separate FA3 extension notes.",
+    "The FA3 rebuttal experiments are additional evidence not included in the bibliography-only arXiv v4 update."
+  ]
+}

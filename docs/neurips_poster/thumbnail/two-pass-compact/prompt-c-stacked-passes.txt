@@ -1,0 +1,15 @@
+Use case: infographic-diagram.
+Asset type: compact DualKV research thumbnail.
+Input image 1: the user's preferred two-pass thumbnail. Use it as the exact visual identity and technical-content reference.
+Make a refined more compact variant. Preserve the warm white/pale-blue background, dark navy typography, soft dimensional blue/coral/mint/lavender token strips, clean crisp arrowheads, gentle shadows and the two distinct Forward and Backward explanations. Compact means reduce unused whitespace, tighten internal padding, and make useful diagram content occupy more of the canvas without crowding or sacrificing small-size readability. No clipped labels or overlapping text.
+Required change in every variant: MOVE the existing "GRPO · DAPO" rounded pale-blue badge from the bottom to the UPPER RIGHT. Place it beside the DualKV wordmark, above the subtitle, with a comfortable top/right inset. Exactly ONE badge; none at the bottom.
+Maintain exact technical meaning. Forward: one blue shared-prompt strip on the left branches right to three independent coral/mint/lavender response strips. Backward: three corresponding private response-gradient strips on the right send leftward arrows to a circular Σ summation junction, followed by one arrow left into the blue shared-prompt-gradient strip. No attention between responses, no inference cache, no new metrics or claims.
+Exact text only: "DualKV", "Shared-Prompt RL Training", "GRPO · DAPO", "Forward", "Backward", "Shared prompt", "Responses", "Shared prompt gradients", "Σ".
+Wordmark must remain prominent but avoid the original's oversized header consuming nearly half the image.
+One finished complete thumbnail, not a contact sheet, no sample number printed in the image.
+Layout C — compact stacked two-pass view:
+REFRAME to a compact 4:3 landscape canvas. Keep DualKV in the top-left, GRPO · DAPO badge in the top-right, subtitle immediately below. Header takes only the top quarter.
+Below, use TWO WIDE SHALLOW rounded panels STACKED vertically with a tight gap: Forward above, Backward below. This layout gives each pass the whole width. Keep labels and diagrams large, with less tiny text and less wasted card padding.
+Upper panel: navy Forward pill at top-left of the panel, blue Shared prompt strip left, three shorter pastel response strips stacked on the right with branching right arrows. Place Responses above those private strips.
+Lower panel: navy Backward pill at top-left, blue shared-prompt-gradient strip left and exactly three pastel private gradient strips stacked on the right. Arrows flow left through the central Σ junction into the blue strip. Place Shared prompt gradients immediately above the blue strip without colliding with the Backward pill.
+Each panel has enough height for its three private lanes but no large empty space. Use short chunky token strips, roughly 4 blocks per strip, and short smooth clear connectors. No footer. Distinctly more compact and diagram-focused than the original.

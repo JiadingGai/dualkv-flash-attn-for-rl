@@ -1,0 +1,153 @@
+{
+  "version": 3,
+  "layout": "open columns, 28/42/30 widths; kernels and Ulysses SP emphasis",
+  "canvas_cm": [
+    140,
+    90
+  ],
+  "design_reference": "https://neurips.cc/media/PosterPDFs/NeurIPS%202024/93328.png?t=1733852252.1040823",
+  "paper_source": "docs/arxiv_paper/working/v4/main.tex",
+  "camera_ready_commit": "eb7313b",
+  "kernel": [
+    {
+      "P": 4096,
+      "N": 28,
+      "speedup": 1.21,
+      "memory_reduction_percent": 36
+    },
+    {
+      "P": 16384,
+      "N": 28,
+      "speedup": 3.49,
+      "memory_reduction_percent": 72
+    },
+    {
+      "P": 32768,
+      "N": 16,
+      "speedup": 5.3,
+      "memory_reduction_percent": 77
+    },
+    {
+      "P": 32768,
+      "N": 28,
+      "speedup": 6.0,
+      "memory_reduction_percent": 78
+    },
+    {
+      "P": 65536,
+      "N": 16,
+      "speedup": 7.82,
+      "memory_reduction_percent": 81
+    }
+  ],
+  "training": [
+    {
+      "name": "8B GRPO",
+      "label": [
+        "GRPO",
+        "mb4"
+      ],
+      "update": 1.63,
+      "step": 1.48,
+      "scope": "8 H100; both mb4"
+    },
+    {
+      "name": "8B GRPO",
+      "label": [
+        "GRPO",
+        "mb8"
+      ],
+      "update": 2.09,
+      "step": 1.66,
+      "scope": "8 H100; DualKV mb8, FA2 mb4"
+    },
+    {
+      "name": "8B DAPO",
+      "label": [
+        "DAPO",
+        "mb8"
+      ],
+      "update": 2.47,
+      "step": 1.82,
+      "scope": "8 H100; DualKV mb8, FA2 mb4"
+    },
+    {
+      "name": "30B MoE GRPO",
+      "label": [
+        "MoE",
+        "mb8"
+      ],
+      "update": 3.82,
+      "step": 3.38,
+      "scope": "16 H100; both mb8; DualKV SP1, FA2 SP4"
+    }
+  ],
+  "sequence_parallelism": {
+    "backend": "Ulysses",
+    "implementation_branch": "gemma4-dev",
+    "implementation_commit": "ded08e9cb5ad3f306190ef406a34690d20121aad",
+    "implementation_url": "https://github.com/amazon-science/dualkv-flash-attn-for-rl/tree/gemma4-dev",
+    "packing_order": "group and repack before sequence padding and rank slicing",
+    "attention_exchange": "gather sequence / scatter heads, unchanged DualKV, inverse all-to-all",
+    "shared_row_collective": "sum all-reduce of owner-masked hidden vectors before LM projection",
+    "extra_payload": "one hidden vector per prompt group",
+    "parity_scope": "first-response-token log-probabilities vs SP1",
+    "tested_sp_degrees": [
+      1,
+      2,
+      4,
+      8
+    ],
+    "reported_max_abs_difference": 0,
+    "gemma4": {
+      "model": "Gemma-4-31B",
+      "context": 65536,
+      "sp": 8,
+      "gpu": "H200",
+      "gpu_count": 8,
+      "rollouts": 16,
+      "peak_allocated_memory_gb_per_gpu": 78.9
+    }
+  },
+  "algorithms": {
+    "forward": [
+      "m,l,o = -inf,0,0",
+      "for n in reversed(valid_tiles(i)):",
+      "  K,V = select_buffer(n,i)",
+      "  S = mask(Q @ K.T / sqrt(d))",
+      "  m,l,o = online_update(m,l,o,S,V)",
+      "O = o / l",
+      "LSE = m + log(l)"
+    ],
+    "backward_kv_gradients": [
+      "D = rowsum(dO * O); zero_fp32(AK, AV)",
+      "parallel (n,i,h):             # KV tile, response, head",
+      "  K,V = select_KV(n,i,h); gK,gV = 0",
+      "  for Q,dO,LSE,D in causal_query_tiles(i,n):",
+      "    Pi = exp(mask(Q @ K.T / sqrt(d)) - LSE)",
+      "    dS = Pi * (dO @ V.T - D)",
+      "    gK += dS.T @ Q / sqrt(d); gV += Pi.T @ dO",
+      "  if n < nP: atomicAdd(AK[n,h],gK); atomicAdd(AV[n,h],gV)",
+      "  else:      store_private(i,n-nP,h,cast(gK),cast(gV))",
+      "after kernel: dKp_resp,dVp_resp = cast(AK),cast(AV)"
+    ]
+  },
+  "qr": {
+    "paper": "https://arxiv.org/abs/2605.15422",
+    "dualkv_fa2_source": "https://github.com/amazon-science/dualkv-flash-attn-for-rl",
+    "dualkv_fa3_source": "https://github.com/JiadingGai/dualkv-flash-attn-for-rl/tree/fa3_devel"
+  },
+  "notes": [
+    "Forward and backward pseudocode describe the FA2 extension, not the FA3 implementation.",
+    "Backward pseudocode elides the inherited FA2 dQ scratch and conversion path.",
+    "The shared gradient cast occurs after all main-kernel blocks complete; autograd adds the self-attention contribution separately.",
+    "The FA3 exact-merge equation is per response query: both partitions use the same query.",
+    "DualKV repacking precedes Ulysses sequence sharding; standard all-to-all exchanges wrap the unchanged attention kernel.",
+    "Shared first-token log-probabilities use a sum all-reduce with only the owner contributing the last-prompt hidden vector.",
+    "The additional shared-row payload is one hidden vector per prompt group, independent of context length; this does not describe the standard Ulysses all-to-all payload.",
+    "Kernel results use DualKV-FA3; full training uses DualKV-FA2.",
+    "Kernel speedups are means of per-run ratios; memory metric is peak allocated memory.",
+    "GRPO mb8 whole-step speedup is 1.66x, matching camera-ready Table 3.",
+    "All earlier poster variants are preserved as separate source and output files."
+  ]
+}

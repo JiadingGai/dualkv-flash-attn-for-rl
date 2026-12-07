@@ -1,0 +1,15 @@
+Use case: text-localization.
+Asset type: DualKV compact two-pass research thumbnail.
+Edit the supplied image with ONLY these two exact text changes:
+
+1. Replace the subtitle "Shared-Prompt RL Training" with the exact text:
+"Shared-Prompt Flash Attention for RL Training"
+Keep this subtitle on ONE LINE immediately below DualKV, in the same bold navy sans-serif style and color. Reduce ONLY the subtitle's font size enough to fit comfortably within the canvas, with the same left inset and a generous right inset. Do not shrink the DualKV wordmark. Do not wrap the subtitle, clip any letters, or move the diagram panels.
+
+2. In the existing rounded pale-blue badge in the UPPER RIGHT, replace "GRPO · DAPO" with the exact text:
+"GRPO · DAPO · …"
+Use middle-dot separators and a final horizontal ellipsis. Keep the badge in its current upper-right position, with the same shape, size, fill, shadow and margins; slightly reduce the badge's text size only if needed. Keep the entire label inside the badge. There must be only one badge.
+
+Preserve everything else: 1672 × 941 landscape canvas, compact composition, large DualKV wordmark, identical two side-by-side rounded Forward and Backward panels, every panel label, blue shared prompt, coral/mint/lavender response strips, all tile counts, arrow directions, shared-gradient summation circle and Σ, navy typography, white/pale-blue background and subtle shadows.
+Do not modify the scientific diagram, add any new labels or metrics, or introduce any company marks or watermark.
+Output ONE complete edited thumbnail.

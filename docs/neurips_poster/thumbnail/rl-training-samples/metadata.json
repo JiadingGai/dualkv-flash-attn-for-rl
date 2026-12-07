@@ -1,0 +1,73 @@
+{
+  "created": "2026-11-02",
+  "tool_mode": "built-in image_gen; five separate calls",
+  "reference": "outputs/thumbnail/dualkv-thumbnail-v1.png",
+  "reference_sha256": "04ce848a541fb8a40c33075799cad8cfbaac8d8731fe0eeec05cc00f36746b8b",
+  "variants": [
+    {
+      "id": "01",
+      "name": "Forward + backward",
+      "file": "outputs/thumbnail/rl-training-samples/dualkv-thumbnail-rl-01-forward-backward.png",
+      "dimensions": [
+        1672,
+        941
+      ],
+      "mode": "RGB",
+      "bytes": 1542721,
+      "sha256": "42c6a35d36354d67e7addf4acf8d04fffcc3f328128f3c77563e75cbf40d459e",
+      "generated_master": "/Users/jiadinggai/.codex/generated_images/01a12e53-e5f2-7200-9a87-cc24ca9bb3f5/exec-05523913-3449-47a6-adb7-6923e17d5aac.png"
+    },
+    {
+      "id": "02",
+      "name": "Reward to policy update",
+      "file": "outputs/thumbnail/rl-training-samples/dualkv-thumbnail-rl-02-reward-to-update.png",
+      "dimensions": [
+        1672,
+        941
+      ],
+      "mode": "RGB",
+      "bytes": 1560207,
+      "sha256": "1e70dcd541c4e059f026dd4956640ae420d4b83409aaab600f779e82af1f3a08",
+      "generated_master": "/Users/jiadinggai/.codex/generated_images/01a12e53-e5f2-7200-9a87-cc24ca9bb3f5/exec-09450e67-2330-422e-82d6-510c40ae8ca7.png"
+    },
+    {
+      "id": "03",
+      "name": "Two-pass technical view",
+      "file": "outputs/thumbnail/rl-training-samples/dualkv-thumbnail-rl-03-two-pass.png",
+      "dimensions": [
+        1672,
+        941
+      ],
+      "mode": "RGB",
+      "bytes": 1562197,
+      "sha256": "8cf73aff25a541211bab9dd489cc6bd6f64ce650e73a23ccf66a837fe6cb0e84",
+      "generated_master": "/Users/jiadinggai/.codex/generated_images/01a12e53-e5f2-7200-9a87-cc24ca9bb3f5/exec-e604d4d4-cd60-4607-8553-6da2c7182c34.png"
+    },
+    {
+      "id": "04",
+      "name": "RL training loop",
+      "file": "outputs/thumbnail/rl-training-samples/dualkv-thumbnail-rl-04-training-loop.png",
+      "dimensions": [
+        1672,
+        941
+      ],
+      "mode": "RGB",
+      "bytes": 1579791,
+      "sha256": "010aac4d94e59cf4ac7c5caf99fc525edca76f2f4ba882ac31d1d3d771126ec4",
+      "generated_master": "/Users/jiadinggai/.codex/generated_images/01a12e53-e5f2-7200-9a87-cc24ca9bb3f5/exec-3f07b206-302e-4bea-a39b-3788a8e682ed.png"
+    },
+    {
+      "id": "05",
+      "name": "Shared gradient accumulation",
+      "file": "outputs/thumbnail/rl-training-samples/dualkv-thumbnail-rl-05-shared-gradients.png",
+      "dimensions": [
+        1672,
+        941
+      ],
+      "mode": "RGB",
+      "bytes": 1557575,
+      "sha256": "36dcaea53e2015dbdd9fece99d9495fe41d63dca0eb92e11cbfdb0992bc0126f",
+      "generated_master": "/Users/jiadinggai/.codex/generated_images/01a12e53-e5f2-7200-9a87-cc24ca9bb3f5/exec-df11aabd-a3b8-4464-9a20-de8d271388a6.png"
+    }
+  ]
+}

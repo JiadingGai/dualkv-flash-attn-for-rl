@@ -1,0 +1,34 @@
+POSTER DRAFT 02 - FA3 EVIDENCE REVIEW (2026-10-11)
+
+Source session: Rebuttal DualKV NeurIPS 2026
+codex://threads/019f9254-182a-7582-9296-94fe164c2c0e
+
+This poster update was authorized after discussion of adding the completed
+FA3 kernel results. The 2x2 + 3x1 layout remains intact.
+
+Reviewed all four archived run_01.log through run_04.log in:
+../../dualkv-flash-attn-for-rl/agent_space/runpod_h100_artifacts/522a210-cu128-torch290-sm90/table1_extension_4x/
+and the responses TFxj.md/SFtP.md plus shared_experiments.md in ../../rebuttal/.
+
+P       N   mean per-run speedup    displayed   peak-memory reduction
+4096    28  1.2133750170565576       1.21x       36.3006100942873%
+16384   28  3.489068610948402        3.49x       71.89743905821443%
+32768   16  5.2970138238300635       5.30x       77.17655121212987%
+32768   28  6.002248111519837        6.00x       78.43530755425029%
+65536   16  7.815223786984307        7.82x       80.70518666705892%
+
+All speedups compare DualKV-FA3 with standard FA3 on the same H100 workload.
+The existing reproducibility summary averages rounded printed speedup fields;
+our chart uses ratios of logged combined times, then averages and rounds.
+Both yield the same five two-decimal chart labels. No GPU experiments were
+rerun during poster editing.
+
+FA3 forward/backward method notes were cross-checked against docs/FA3_EXTENSION.md.
+The C/D main illustrations describe FA2 and are labeled accordingly.
+
+No claims were added for end-to-end DualKV-FA3 training, a measured group-aware
+GPU scheduler, or a causal explanation of baseline FA3 GRPO training latency.
+The new peak-memory result measures allocated device memory, not total GPU
+memory usage. The FA3 benchmark is FP16/d128/equal-response-length specific.
+
+An independent evidence and rendered-layout review passed before delivery.

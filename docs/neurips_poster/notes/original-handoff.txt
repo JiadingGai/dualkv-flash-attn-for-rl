@@ -1,0 +1,79 @@
+DUALKV NEURIPS 2026 POSTER — CODEX HANDOFF
+Context as of October 11, 2026 (America/Los_Angeles)
+
+PURPOSE
+Continue working with Jiading Gai on his NeurIPS 2026 DualKV poster and thumbnail. This is a focused handoff of the poster-related conversation, not a verbatim transcript. No poster, thumbnail, or slide deck has been created in this conversation yet.
+
+PAPER AND SOURCES
+Title: DualKV: Shared-Prompt Flash Attention for Efficient RL Training with Large Rollouts and Long Contexts
+Authors displayed on the conference page: Jiading Gai; Shuai Zhang; Xiang song; Yuyang (Bernie) Wang; George Karypis. Confirm preferred author capitalization and affiliations from the final paper before designing.
+Paper: https://arxiv.org/abs/2605.15422
+Code: https://github.com/amazon-science/dualkv-flash-attn-for-rl
+NeurIPS poster event: https://neurips.cc/virtual/2026/poster/148696
+Poster upload guidance: https://wiki.eventhosts.cc/en/reference/posteruploads
+Poster topics: https://wiki.eventhosts.cc/en/reference/poster_topics
+Session changes: https://wiki.eventhosts.cc/howto/change-poster-session
+Conference dates: https://neurips.cc/Conferences/2026/Dates
+
+Research context discussed: DualKV eliminates redundant shared-prompt computation in RL training with multiple rollouts, through shared-prompt FlashAttention kernels and training-pipeline changes. Read the current paper before choosing equations, figures, baseline comparisons, or performance numbers. Check whether the user has a newer camera-ready version locally.
+
+CONFIRMED STATUS FROM USER SCREENSHOTS
+- The metadata page shows Current Topic: Reinforcement Learning -> Deep RL. This is saved.
+- A project-page link is saved; the field displays the Amazon Science GitHub repository URL.
+- The user has an in-person registration. Earlier conversation identifies the intended presentation location as Atlanta, Hall C1. The latest metadata screenshots do not show the session date/time or poster-board number, so these still need direct confirmation before using them.
+- The most recent screenshot of the poster-upload form says No Poster Uploaded and No Thumb Uploaded.
+- Later metadata screenshots do not establish a newer upload status.
+- The user wants to begin the poster work in their own Codex chat.
+
+EMAIL REQUIREMENTS (NEURIPS, OCTOBER 9, 2026)
+1. Select and save a poster topic by November 15, 2026. Completed.
+2. Upload the poster and thumbnail through the Poster Upload Page. Still pending on the evidence available.
+3. Changing the assigned poster session is optional and subject to space.
+4. Poster positions are assigned after November 15. Later session changes may lose grouping with similar topics.
+5. Presenters print, transport, install, and remove their own physical posters. Use conference-approved fastening materials.
+
+EXACT DIGITAL UPLOAD REQUIREMENTS FROM THE FORM
+Poster:
+- PNG of the entire poster.
+- Width at most 5120 pixels.
+- Height at most 2880 pixels.
+- File size at most 10 MB.
+- These are maximum pixel dimensions, not confirmation of a required aspect ratio or physical print size.
+
+Thumbnail:
+- PNG.
+- Exactly 320 pixels wide x 256 pixels high.
+- File size at most 5 MB.
+- The instructions ask for a thumbnail of the most visually appealing figure in the paper.
+- It need not be a shrunken version of the entire poster.
+- A suggested candidate is the figure explaining one shared prompt serving multiple rollouts; this is a suggestion, not an approved final design.
+- Preserve legibility at actual thumbnail size.
+
+The form offers Scale images to fit, which resizes on upload to meet constraints.
+No physical print dimensions were confirmed. Verify Atlanta-specific 2026 instructions before fixing the printable canvas.
+
+AUTHOR SLIDE UPLOAD (PDF) — DISTINCT FROM POSTER UPLOAD
+- A separate field accepts a PDF presentation slide deck, with a presenter selector.
+- Its description says the deck is for attendees to download and view.
+- Neither the supplied email nor the screenshots require a slide deck.
+- The presence of this field does not establish an oral-presentation assignment.
+- The current work should prioritize the poster and thumbnail.
+
+DEADLINES
+- November 15 is the topic-selection and topic-grouping/session-change deadline, not an established poster-image upload deadline.
+- When checked on October 11, the 2026 Dates page did not list a fixed poster-upload date.
+- The general EventHosts upload wiki says there is no hard deadline without a virtual poster session; with a virtual poster session, upload at least two hours before, preferably at least a day before.
+- Uploading about a week before the user's session was practical advice, not an official deadline.
+- Recheck current conference guidance as needed.
+
+NEXT WORK
+1. Locate the final paper PDF/LaTeX and original figures in the selected local project, or retrieve the public paper if no local sources are available.
+2. Confirm physical poster dimensions and any required template for Atlanta. Do not use prior-year dimensions as a verified 2026 requirement.
+3. Read the paper and propose a focused visual narrative: redundant prompt processing -> shared-prompt design -> kernel/pipeline mechanism -> verified speed and memory results.
+4. Create an editable poster source, a print-quality PDF at the verified size, a compliant poster PNG, and a 320 x 256 PNG thumbnail.
+5. Prefer original vector diagrams and source figures for accurate scientific content. Verify all numerical claims against the chosen paper version and avoid mixing versions/baselines.
+6. Render and inspect the full poster for readable type, clipping, overlaps, figure labels, and print suitability. Check upload pixel dimensions and file sizes.
+7. Keep the user involved in content/design choices that matter. Do not upload to NeurIPS or order printing merely because files were created; the request here is to prepare the poster.
+
+SUGGESTED FIRST INSTRUCTION FOR THE NEW CHAT
+Read this handoff and help me create the DualKV NeurIPS 2026 poster and thumbnail. Start by locating my final paper and figures, checking the Atlanta poster dimensions, and proposing the poster content and layout.
